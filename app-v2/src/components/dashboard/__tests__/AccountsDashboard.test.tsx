@@ -48,6 +48,8 @@ vi.mock("../BillingPanel", () => ({
   BillingPanel: () => null,
   BillingDetails: () => <div>Billing details stub</div>,
 }));
+// Has its own test (HandoffSurveyPanel.test.tsx); its actions import the DB.
+vi.mock("../HandoffSurveyPanel", () => ({ default: () => null }));
 
 // No App Router mounted under vitest.
 vi.mock("next/navigation", () => ({
@@ -405,5 +407,36 @@ describe("hidden debug and diagnostic controls", () => {
     await openDetail("rep");
     expect(screen.queryByText("deal-123")).toBeNull();
     expect(screen.queryByText(/Account app-1/)).toBeNull();
+  });
+});
+
+describe("hardware commission column (rep view only)", () => {
+  const withLines = () => named("hw-1", "Hardware Hut", {
+    quoteLines: [{
+      hubspotProductId: "hw-1", name: "POS Unit", qty: 2, unitPrice: 500,
+      billingFrequency: "one_time", productType: "Hardware",
+      costToRep: 300, repCommissionBps: 5000, rsmCommissionBps: 1000,
+    }] as MerchantApplication["quoteLines"],
+  });
+  const bare = () => named("hw-2", "No Lines Deli", { quoteLines: null });
+
+  it("shows the AE figure for a costed row and a dash for a row with no lines", async () => {
+    listApplicationsAction.mockResolvedValue([withLines(), bare()]);
+    render(<AccountsDashboard role="rep" userId={REP_ID} />);
+    await screen.findAllByRole("tab");
+    fireEvent.click(tabButton("All"));
+    await screen.findByText("Hardware Hut");
+    expect(screen.getByText("Hardware commission", { selector: "div[class*=tableHeaderCell]" })).toBeTruthy();
+    const cell = (name: string) => rowFor(name).querySelector('[data-label="Hardware commission"]')!;
+    expect(cell("Hardware Hut").textContent).toBe("$200.00");
+    expect(cell("No Lines Deli").textContent).toBe("—");
+  });
+
+  it("is absent from the admin view", async () => {
+    listApplicationsAction.mockResolvedValue([withLines()]);
+    render(<AccountsDashboard role="admin" userId={ADMIN_ID} />);
+    await screen.findByText("Hardware Hut");
+    expect(screen.queryByText("Hardware commission", { selector: "div[class*=tableHeaderCell]" })).toBeNull();
+    expect(document.querySelector('[data-label="Hardware commission"]')).toBeNull();
   });
 });

@@ -818,6 +818,12 @@ describe("the signed-but-unpaid checklist", () => {
     }
   });
 
+  it("unlocks Foodbuy for a signed-unpaid app while Adyen stays locked", () => {
+    const modules = getOnboardingModules(app);
+    expect(modules.find(m => m.key === "foodbuy")!.locked).toBeUndefined();
+    expect(modules.find(m => m.key === "adyen")!.locked!.reason).toBe("billing");
+  });
+
   it("asks an unsigned merchant to sign instead, and locks the rest on the quote", () => {
     const unsigned = appWith({ ...SIGNED_UNPAID, esignStatus: "PENDING_SIGNATURE" });
     expect(billing(unsigned).ctaLabel).toBe("Review & Sign");

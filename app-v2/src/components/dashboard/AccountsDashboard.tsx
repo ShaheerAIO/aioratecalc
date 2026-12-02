@@ -19,6 +19,7 @@ import { approveQuoteAction } from "@/lib/actions/quoteApproval";
 import EditQuotePanel from "@/components/rep/EditQuotePanel";
 import DealPicker, { type ResolvedDeal } from "@/components/rep/DealPicker";
 import { fmt$, fmtCycle } from "@/lib/utils";
+import { quoteHardwareCommission } from "@/lib/commission";
 import { ONBOARDING_STAGES } from "@/lib/stages";
 import { getOnboardingModules, type ModuleStatus } from "@/lib/onboardingModules";
 import { billingPanelState, hubspotDealUrl } from "@/lib/billingView";
@@ -34,6 +35,7 @@ import {
 } from "@/lib/accountStatus";
 import { QUOTE_TYPES, quoteTotals, quoteTypeOf } from "@/lib/quoting";
 import { BillingPanel, BillingDetails } from "./BillingPanel";
+import HandoffSurveyPanel from "./HandoffSurveyPanel";
 import { Field, Section } from "./DetailSection";
 import { locationAddress, type MerchantApplication } from "@/types/merchant";
 import type { TenantCompany } from "@/lib/adapters/hubspot";
@@ -51,7 +53,7 @@ const PROPOSAL_FLOW_LINKED: boolean = false;
 const SHOW_PROVIDER_IDS = false;
 
 // Grid column templates — admin adds a "Rep" column for commission attribution.
-const REP_COLS   = "minmax(0, 1fr) 150px 170px 120px 100px";
+const REP_COLS   = "minmax(0, 1fr) 150px 170px 120px 130px 100px";
 const ADMIN_COLS = "minmax(0, 1fr) 120px 140px 170px 120px 100px";
 
 // Cosmetic only — absent, the deal renders as plain text instead of a link.
@@ -1079,7 +1081,7 @@ export function AccountsDashboard({
           <div className={styles.tableHeader} style={{ gridTemplateColumns: cols }}>
             {(isAdmin
               ? ["Merchant", "Rep", "Status", "Next step", "Monthly volume", "Last edited"]
-              : ["Merchant", "Status", "Next step", "Monthly volume", "Last edited"]
+              : ["Merchant", "Status", "Next step", "Monthly volume", "Hardware commission", "Last edited"]
             ).map(h => (
               <div key={h} className={styles.tableHeaderCell}>{h}</div>
             ))}
@@ -1092,6 +1094,11 @@ export function AccountsDashboard({
             const s = statusOf(a);
             const vol = volumeOf(a);
             const sub = merchantSubline(a);
+            // The AE's own hardware commission (never RSM). "—" when no line
+            // produced a rep figure, the same omit-rather-than-zero rule as the
+            // HubSpot writeback; a negative (rep's own discount) shows as negative.
+            const hw = quoteHardwareCommission(a.quoteLines ?? []);
+            const hwRep = hw.perLine.some(l => l.rep !== null) ? hw.rep : null;
             return (
               <div
                 key={a.id}
@@ -1118,6 +1125,11 @@ export function AccountsDashboard({
                 <div className={`${styles.tableCell} ${styles["tableCell--numeric"]}`} data-label="Monthly volume">
                   {vol != null ? fmt$(vol) : "—"}
                 </div>
+                {!isAdmin && (
+                  <div className={`${styles.tableCell} ${styles["tableCell--numeric"]}`} data-label="Hardware commission">
+                    {hwRep !== null ? fmt$(hwRep) : "—"}
+                  </div>
+                )}
                 <div
                   className={`${styles.tableCell} ${styles["tableCell--muted"]}`}
                   data-label="Last edited"
@@ -1335,6 +1347,14 @@ export function AccountsDashboard({
                   debugBillingBypass={debugBillingBypass}
                   isAdmin={isAdmin}
                 />
+              )}
+
+              {/* Stage 1: Sales handoff. Open at every stage, while the quote
+                  is being built and after it is sent; same owner-or-admin
+                  gate as the quote editor (the actions enforce it too).
+                  Keyed so switching accounts never carries a draft across. */}
+              {(isAdmin || selected.ownerUserId === userId) && (
+                <HandoffSurveyPanel key={selected.id} app={selected} onUpdated={updateOne} />
               )}
 
               {/* Before the quote is accepted every module is "not

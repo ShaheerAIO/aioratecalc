@@ -4,7 +4,7 @@ import { db } from "@/lib/db/client";
 import { merchantApplications, appSettings } from "@/lib/db/schema";
 import type { IStorage, StorageScope, CustomerApplicationPatch } from "./storageInterface";
 import { rowToApp, appToRow } from "./applicationRow";
-import type { MerchantApplication, AppSettings } from "@/types/merchant";
+import type { MerchantApplication, AppSettings, HandoffSurvey } from "@/types/merchant";
 import { DEFAULT_PROCESSOR } from "@/lib/defaults";
 
 /**
@@ -52,6 +52,25 @@ export class PostgresAdapter implements IStorage {
         .values(values)
         .onConflictDoUpdate({ target: merchantApplications.id, set: values })
     );
+  }
+
+  /**
+   * Writes ONLY the handoff survey column, so it can't clobber (or be
+   * clobbered by) a quote save. Same ownership rule as the getters: a rep
+   * writes only their own row. Returns false when no row was written.
+   */
+  async saveHandoffSurvey(scope: StorageScope, id: string, survey: HandoffSurvey): Promise<boolean> {
+    const where = scope.role === "admin"
+      ? eq(merchantApplications.id, id)
+      : and(eq(merchantApplications.id, id), eq(merchantApplications.ownerUserId, scope.userId));
+    const rows = await dbWrite("save the handoff survey", () =>
+      db
+        .update(merchantApplications)
+        .set({ handoffSurvey: survey, updatedAt: new Date() })
+        .where(where)
+        .returning({ id: merchantApplications.id })
+    );
+    return rows.length > 0;
   }
 
   async deleteApplication(scope: StorageScope, id: string): Promise<void> {

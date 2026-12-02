@@ -1198,6 +1198,8 @@ export function splitByUnits(line: QuoteLine, adjustment: LineAdjustment & { uni
     const unit: LineAdjustment = raw && typeof raw === "object"
       ? { discountPercent: raw.discountPercent, billingStart: raw.billingStart }
       : {};
+    // Line-level flag, not per unit: every unit of the line carries it.
+    unit.excludeFromHardwareCommission = adjustment.excludeFromHardwareCommission;
     const one = applyServiceComp(applyLineAdjustment(line, unit), unit);
     const key = `${one.discountPercent ?? 0}|${startSignature(one.billingStart)}`;
     const at = seen.get(key);
@@ -2091,8 +2093,11 @@ export function resolvePlatformLine(
  * otherwise reach the server, and the last one written wins — silently
  * dropping whichever half the package didn't cover.
  */
-/** Lines that are re-derived on the way back out, so they must not come back as picks. */
-function isDroppedOnReopen(line: QuoteLine, quoteType: QuoteType): boolean {
+/**
+ * Lines that are re-derived on the way back out, so they must not come back as picks.
+ * Also the handoff survey's "products sold" filter (lib/handoffSurvey.ts).
+ */
+export function isDroppedOnReopen(line: QuoteLine, quoteType: QuoteType): boolean {
   return (
     // The one derived line on a product a rep can also pick by hand, so it
     // carries a flag instead of being known by its id. See `QuoteLine.derived`.
@@ -2414,6 +2419,11 @@ export function applyLineAdjustment(line: QuoteLine, adjustment: LineAdjustment 
   if (start && line.billingFrequency !== "one_time") next.billingStart = start;
   else delete next.billingStart;
 
+  // Rep's "Remove from Hardware Commissions" tick (2026-12-03). Set only when
+  // true; anything else clears it, like the levers above.
+  if (adjustment.excludeFromHardwareCommission === true) next.excludeFromHardwareCommission = true;
+  else delete next.excludeFromHardwareCommission;
+
   return next;
 }
 
@@ -2435,6 +2445,11 @@ function discountCapFor(
   discountCaps: Record<string, number>,
   globalCap: number
 ): { cap: number; isSpecific: boolean } {
+  // Onsite Installation and System Onboarding and Training have NO cap and
+  // no approval (product owner, 2026-12-03): a rep may take them 0-100% off.
+  if (INCLUDED_SERVICE_PRODUCTS.some(s => s.hubspotProductId === hubspotProductId)) {
+    return { cap: 100, isSpecific: false };
+  }
   const specific = discountCaps[hubspotProductId];
   return Number.isFinite(specific)
     ? { cap: Math.min(100, Math.max(0, specific)), isSpecific: true }
@@ -2743,7 +2758,12 @@ export function adjustmentsFromQuoteLines(lines: QuoteLine[] | null | undefined)
   );
 
   const out: QuoteAdjustments = {};
-  for (const id of perUnit) out[id] = { units: unitsFromQuoteLines(lines, id) };
+  for (const id of perUnit) {
+    out[id] = { units: unitsFromQuoteLines(lines, id) };
+    if ((lines ?? []).some(l => l.hubspotProductId === id && l.excludeFromHardwareCommission)) {
+      out[id].excludeFromHardwareCommission = true;
+    }
+  }
   for (const line of lines ?? []) {
     if (line.coveredByPackage || line.firstMega || perUnit.has(line.hubspotProductId)) continue;
     const adjustment: LineAdjustment = {};
@@ -2763,6 +2783,7 @@ export function adjustmentsFromQuoteLines(lines: QuoteLine[] | null | undefined)
       adjustment.discountPercent = 0;
     }
     if (line.billingStart) adjustment.billingStart = line.billingStart;
+    if (line.excludeFromHardwareCommission) adjustment.excludeFromHardwareCommission = true;
     // The undiscounted half of a split carries nothing of its own, so it adds
     // no key and can't overwrite the half that does.
     if (Object.keys(adjustment).length) out[line.hubspotProductId] = adjustment;

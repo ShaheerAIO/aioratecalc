@@ -435,3 +435,25 @@ describe("the first kiosk (2026-10-29)", () => {
     expect(r.rep).toBeLessThan(0);
   });
 });
+
+describe("excludeFromHardwareCommission (2026-12-03)", () => {
+  const costed = (over: Partial<QuoteLine> = {}) =>
+    hwLine({ costToRep: 300, repCommissionBps: 5000, rsmCommissionBps: 1000, ...over });
+
+  it("returns status excluded with null rep/rsm", () => {
+    const r = lineHardwareCommission(costed({ excludeFromHardwareCommission: true }));
+    expect(r.status).toBe("excluded");
+    expect(r.rep).toBeNull();
+    expect(r.rsm).toBeNull();
+  });
+
+  it("contributes nothing to the quote totals and is not a data gap", () => {
+    const base = quoteHardwareCommission([costed()]);
+    expect(base.rep).toBeGreaterThan(0);
+    const q = quoteHardwareCommission([costed(), costed({ hubspotProductId: "hw-2", excludeFromHardwareCommission: true, costToRep: null })]);
+    expect(q.rep).toBe(base.rep);
+    expect(q.rsm).toBe(base.rsm);
+    expect(q.missingCost).toEqual([]);
+    expect(q.perLine[1].status).toBe("excluded");
+  });
+});

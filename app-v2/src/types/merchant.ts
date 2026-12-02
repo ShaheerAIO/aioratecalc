@@ -430,6 +430,11 @@ export type QuoteLine = {
    */
   discountPercent?: number | null;
   /**
+   * Set by the rep's "Remove from Hardware Commissions" tick (2026-12-03):
+   * `lineHardwareCommission` returns status "excluded". Not a HubSpot property.
+   */
+  excludeFromHardwareCommission?: boolean;
+  /**
    * A discount in DOLLARS off this line's total, as an alternative to
    * `discountPercent` (2026-10-14). Mutually exclusive with it — the two are
    * never both set, and `applyLineAdjustment` clears whichever the rep's
@@ -580,6 +585,11 @@ export type LineAdjustment = {
    */
   discountQty?: number | null;
   billingStart?: BillingStart | null;
+  /**
+   * "Remove from Hardware Commissions" (2026-12-03): the line earns no rep/rsm
+   * hardware commission. Only for Alex-approved discounts. Never sent to HubSpot.
+   */
+  excludeFromHardwareCommission?: boolean;
   /**
    * Per-UNIT edits, for a line with more than one unit on it: entry `i` is the
    * discount and billing start of the i-th chargeable unit. Present means the
@@ -1122,7 +1132,11 @@ export type FoodbuySavedForm = Omit<FoodbuyFormData, "business" | "accept" | "si
 // to the Foodbuy rep. So there's nothing to poll for status; this records
 // when the customer first previewed their agreement and when it was sent.
 export type FoodbuyIds = {
-  generatedAt: string;
+  // First time the customer opened the Foodbuy page (set once, never
+  // overwritten). Feeds the deal's `foodbuy_page_opened` checkbox.
+  openedAt?: string;
+  // Optional since 2026-12-03: a row can now exist with only `openedAt`.
+  generatedAt?: string;
   // The customer's exported PDF, filed on their HubSpot Company (Files API
   // upload + a note carrying it as an attachment). All optional: the upload is
   // best-effort and a row that never got one is normal. `hubspotFileSha256`
@@ -1136,6 +1150,10 @@ export type FoodbuyIds = {
   // (api/customer/applications/[id]/foodbuy/send). The hash makes a second
   // press with the same PDF a no-op; a corrected export sends again.
   sentAt?: string;
+  // The date the customer signed the agreement. Equal to sentAt today (the
+  // signing date printed on the form is the day it is sent); kept separate so
+  // the deal property can diverge later.
+  signedAt?: string;
   sentSha256?: string;
   // The answers from the last send, minus the EIN (kept on business.ein) and
   // signature (see FoodbuySavedForm). Pre-fills the form on the next visit.
@@ -1171,6 +1189,60 @@ export type DealLink = {
   linkedByUserId: string;
 };
 
+// "Stage 1: Sales handoff" pre-onboarding survey (2026-12-03, product owner).
+// Filled by the salesperson, posted as one pinned note on the HubSpot deal.
+// Partial saves are allowed; completeness is computed (lib/handoffSurvey.ts),
+// never stored, and gates nothing. See docs/claude/handoff-survey.md.
+
+/** A photo uploaded to HubSpot Files (PRIVATE), attached to the note by id. */
+export type HandoffPhoto = { fileId: string; name: string };
+
+export type HandoffInstallArea = {
+  /** Client-generated, stable across saves. */
+  id: string;
+  name: string;
+  /** Are the hardwires already run to this area? null = not answered yet. */
+  hardwiresRun: "yes" | "no" | null;
+  /** When hardwiresRun is "no": who will run them, and by when (YYYY-MM-DD). */
+  wiringBy: string;
+  wiringByDate: string;
+  photos: HandoffPhoto[];
+  /** Video (and any photo) links: a shared Drive/Photos/Dropbox URL. Videos are never uploaded. */
+  mediaLinks: string[];
+};
+
+export type HandoffPerson = {
+  id: string;
+  name: string;
+  role: string;
+  phone: string;
+  email: string;
+  /** A contact person for onboarding. */
+  isContact: boolean;
+  needsTraining: boolean;
+};
+
+export type HandoffSurvey = {
+  install: { description: string; areas: HandoffInstallArea[] };
+  why: { reasons: string; excitedAbout: string; focusFirst: string };
+  people: HandoffPerson[];
+  dates: {
+    idealInstallDate: string;
+    goLiveDate: string;
+    /** Go-live timeline per product sold, keyed by HubSpot product id. */
+    productTimelines: Record<string, string>;
+  };
+  /** One acknowledgement per expectation the salesperson set on the call. */
+  expectations: { processExplained: boolean; trainingExplained: boolean; onSiteExplained: boolean };
+  // ── Server-owned: never taken from the browser on save. ──
+  /** Every photo the upload action stored; a saved photo must be one of these. */
+  uploads: HandoffPhoto[];
+  updatedAt: string | null;
+  updatedByUserId: string | null;
+  /** The HubSpot note, once posted. A re-post updates this note rather than creating another. */
+  hubspot: { noteId: string; dealId: string; postedAt: string; postedByUserId: string } | null;
+};
+
 export type MerchantApplication = {
   id: string;
   ownerUserId: string; // the rep who owns this deal — distinct from ownerContact (merchant's contact)
@@ -1202,6 +1274,9 @@ export type MerchantApplication = {
   // The one-time invoice — null until one is built after acceptance. Optional
   // because only rowToApp populates it; see HubspotInvoice.
   hubspotInvoice?: HubspotInvoice | null;
+  // The sales handoff survey (migration 0034). Optional for the same reason:
+  // only rowToApp populates it, and only actions/handoffSurvey.ts writes it.
+  handoffSurvey?: HandoffSurvey | null;
   // Draft quotes + admin override approval. quoteStatus null = live.
   quoteStatus?: QuoteStatus | null;
   quoteApproval?: QuoteApproval | null;

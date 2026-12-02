@@ -320,7 +320,9 @@ export type LineCommissionStatus =
   /** One-time, but no "Cost to Rep" on file — unknown, not zero. */
   | "no_cost"
   /** Cost on file, but neither commission rate is set on the product. */
-  | "no_rate";
+  | "no_rate"
+  /** The rep ticked "Remove from Hardware Commissions" (Alex-approved discount). Not a data gap. */
+  | "excluded";
 
 /** One line's rep/rsm hardware commission, or the reason it didn't produce one. */
 export type LineHardwareCommission = {
@@ -378,6 +380,7 @@ export function lineHardwareCommission(line: QuoteLine): LineHardwareCommission 
   // someone should go fix.
   if (isNotCommissionable(line)) return none("not_commissionable");
   if (isPolicyComped(line)) return none("included");
+  if (line.excludeFromHardwareCommission === true) return none("excluded");
 
   const cost = line.costToRep ?? null;
   if (cost === null) return none("no_cost");
