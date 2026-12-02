@@ -34,6 +34,7 @@ import {
 } from "@/lib/accountStatus";
 import { QUOTE_TYPES, quoteTotals, quoteTypeOf } from "@/lib/quoting";
 import { BillingPanel, BillingDetails } from "./BillingPanel";
+import HandoffSurveyPanel from "./HandoffSurveyPanel";
 import { Field, Section } from "./DetailSection";
 import { locationAddress, type MerchantApplication } from "@/types/merchant";
 import type { TenantCompany } from "@/lib/adapters/hubspot";
@@ -1335,6 +1336,14 @@ export function AccountsDashboard({
                   debugBillingBypass={debugBillingBypass}
                   isAdmin={isAdmin}
                 />
+              )}
+
+              {/* Stage 1: Sales handoff. Open at every stage, while the quote
+                  is being built and after it is sent; same owner-or-admin
+                  gate as the quote editor (the actions enforce it too).
+                  Keyed so switching accounts never carries a draft across. */}
+              {(isAdmin || selected.ownerUserId === userId) && (
+                <HandoffSurveyPanel key={selected.id} app={selected} onUpdated={updateOne} />
               )}
 
               {/* Before the quote is accepted every module is "not

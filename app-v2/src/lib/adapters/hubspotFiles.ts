@@ -55,6 +55,74 @@ export async function attachFileToDealNote(input: { dealId: string; fileId: stri
   return String(json.id);
 }
 
+// ── The sales handoff survey note (2026-12-03) ──────────────────────────────
+// One note per application, on the DEAL only (214, same as above), then
+// pinned. Re-posting PATCHes the same note. Billing token throughout: it is the
+// app with deal write and `crm.objects.notes.write`.
+
+function billingJsonHeaders() {
+  return { Authorization: `Bearer ${billingToken()}`, "Content-Type": "application/json" };
+}
+
+function scopeHint(status: number): string {
+  return status === 403 ? " (the billing private app is missing a scope)" : "";
+}
+
+/** Creates a note on the deal. `attachmentIds` is HubSpot's `;`-separated list (may be empty). */
+export async function createDealNote(input: { dealId: string; body: string; attachmentIds: string }): Promise<string> {
+  const res = await fetch(`${BASE}/crm/v3/objects/notes`, {
+    method: "POST",
+    headers: billingJsonHeaders(),
+    body: JSON.stringify({
+      properties: {
+        hs_timestamp: new Date().toISOString(),
+        hs_note_body: input.body,
+        ...(input.attachmentIds ? { hs_attachment_ids: input.attachmentIds } : {}),
+      },
+      associations: [{
+        to: { id: input.dealId },
+        types: [{ associationCategory: "HUBSPOT_DEFINED", associationTypeId: NOTE_TO_DEAL_ASSOCIATION_TYPE_ID }],
+      }],
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`HubSpot note create failed (deal ${input.dealId}): ${res.status}${scopeHint(res.status)} ${await res.text()}`.trim());
+  }
+  const json = (await res.json()) as { id?: string };
+  if (!json.id) throw new Error("HubSpot note create returned no id");
+  return String(json.id);
+}
+
+/**
+ * Rewrites an existing note's body and attachments; its deal association is
+ * untouched. Returns false when the note no longer exists (deleted in
+ * HubSpot), so the caller can create a fresh one.
+ */
+export async function updateNote(noteId: string, input: { body: string; attachmentIds: string }): Promise<boolean> {
+  const res = await fetch(`${BASE}/crm/v3/objects/notes/${encodeURIComponent(noteId)}`, {
+    method: "PATCH",
+    headers: billingJsonHeaders(),
+    body: JSON.stringify({ properties: { hs_note_body: input.body, hs_attachment_ids: input.attachmentIds } }),
+  });
+  if (res.status === 404) return false;
+  if (!res.ok) {
+    throw new Error(`HubSpot note update failed (note ${noteId}): ${res.status}${scopeHint(res.status)} ${await res.text()}`.trim());
+  }
+  return true;
+}
+
+/** Pins the note on the deal's record (the deal's `hs_pinned_engagement_id`). */
+export async function pinNoteOnDeal(dealId: string, noteId: string): Promise<void> {
+  const res = await fetch(`${BASE}/crm/v3/objects/deals/${encodeURIComponent(dealId)}`, {
+    method: "PATCH",
+    headers: billingJsonHeaders(),
+    body: JSON.stringify({ properties: { hs_pinned_engagement_id: noteId } }),
+  });
+  if (!res.ok) {
+    throw new Error(`HubSpot pin failed (deal ${dealId}): ${res.status}${scopeHint(res.status)} ${await res.text()}`.trim());
+  }
+}
+
 /** Uploads the PDF privately and attaches it to the deal. Throws on any failure. */
 export async function fileDealPdf(input: {
   dealId: string;

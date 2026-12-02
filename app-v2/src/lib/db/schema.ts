@@ -251,6 +251,9 @@ export const merchantApplications = pgTable("merchant_applications", {
   // The one-time invoice (migration 0028). Written ONLY by
   // lib/billing/oneTimeInvoice.ts, never by appToRow — see HubspotInvoice.
   hubspotInvoice: jsonb("hubspot_invoice").$type<MerchantApplication["hubspotInvoice"]>(),
+  // The sales handoff survey (migration 0034). Written ONLY by
+  // actions/handoffSurvey.ts, never by appToRow — see HandoffSurvey.
+  handoffSurvey: jsonb("handoff_survey").$type<MerchantApplication["handoffSurvey"]>(),
   // What kind of quote this is — it decides which products may be on it, which
   // platform line was derived, and whether there's a processing rate at all.
   // Nullable because rows predate quote types. "full_pos"/"food_truck" are the

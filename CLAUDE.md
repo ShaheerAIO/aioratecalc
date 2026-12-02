@@ -17,6 +17,7 @@ owner or learned from a live incident, and several cover irreversible actions.
 | `docs/claude/auth.md` | Entra staff sign-in, `profile()`/`aioUserId`, the popup flow, credentials `scope`, per-request session resolution |
 | `docs/claude/quoting.md` | `buildQuote`/`quoting.ts`, quote types/plans, derived lines, discounts, packages, pre-auth, disclosure line, billing-start notes, rate card, margin and $10/mo revenue floors, the pricing step |
 | `docs/claude/hubspot-billing.md` | Publishing quotes (one-way door), templates, sender email, subscriptions, acceptance/confirmation flow, deals/companies, ARR, company address fields, the Phase E gate-run evidence |
+| `docs/claude/handoff-survey.md` | The "Sales handoff" pre-onboarding survey: storage, photo/video approach, the pinned deal note (create/update/pin), no stage gate |
 | `docs/claude/provisioning.md` | AIO dashboard API (tenant/location/KYC), provisioning gate and retries, lead-link repair, Adyen/Check/Foodbuy rules, EIN/SSN/bank-field rules |
 | `docs/claude/check-payroll-billing.md` | The hidden `/admin/payroll-billing` page: Check usage CSV → draft HubSpot payroll invoices |
 | `docs/claude/live-accounts.md` | The hidden `/admin/live-accounts` page: what "live" means, tenant → HubSpot company matching and overrides, store ≠ tenant |

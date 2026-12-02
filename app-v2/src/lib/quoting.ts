@@ -2091,8 +2091,11 @@ export function resolvePlatformLine(
  * otherwise reach the server, and the last one written wins — silently
  * dropping whichever half the package didn't cover.
  */
-/** Lines that are re-derived on the way back out, so they must not come back as picks. */
-function isDroppedOnReopen(line: QuoteLine, quoteType: QuoteType): boolean {
+/**
+ * Lines that are re-derived on the way back out, so they must not come back as picks.
+ * Also the handoff survey's "products sold" filter (lib/handoffSurvey.ts).
+ */
+export function isDroppedOnReopen(line: QuoteLine, quoteType: QuoteType): boolean {
   return (
     // The one derived line on a product a rep can also pick by hand, so it
     // carries a flag instead of being known by its id. See `QuoteLine.derived`.

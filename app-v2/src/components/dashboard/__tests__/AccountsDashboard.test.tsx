@@ -48,6 +48,8 @@ vi.mock("../BillingPanel", () => ({
   BillingPanel: () => null,
   BillingDetails: () => <div>Billing details stub</div>,
 }));
+// Has its own test (HandoffSurveyPanel.test.tsx); its actions import the DB.
+vi.mock("../HandoffSurveyPanel", () => ({ default: () => null }));
 
 // No App Router mounted under vitest.
 vi.mock("next/navigation", () => ({

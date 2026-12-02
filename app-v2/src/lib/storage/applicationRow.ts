@@ -29,6 +29,7 @@ export function rowToApp(row: ApplicationRow): MerchantApplication {
     foodbuyIds: row.foodbuyIds,
     hubspotIds: row.hubspotIds,
     hubspotInvoice: row.hubspotInvoice,
+    handoffSurvey: row.handoffSurvey ?? null,
     quoteStatus: (row.quoteStatus as QuoteStatus | null) ?? null,
     quoteApproval: row.quoteApproval ?? null,
     pendingDealChoice: row.pendingDealChoice ?? null,
@@ -73,6 +74,8 @@ export function appToRow(app: MerchantApplication) {
     foodbuyIds: app.foodbuyIds,
     hubspotIds: app.hubspotIds,
     // hubspotInvoice deliberately absent: only oneTimeInvoice.ts writes it.
+    // handoffSurvey likewise: only actions/handoffSurvey.ts writes it, so a
+    // quote save from a stale copy of the row can't erase a survey.
     quoteStatus: app.quoteStatus ?? null,
     quoteApproval: app.quoteApproval ?? null,
     pendingDealChoice: app.pendingDealChoice ?? null,

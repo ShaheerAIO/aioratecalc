@@ -1,4 +1,4 @@
-import type { MerchantApplication, AppSettings } from "@/types/merchant";
+import type { MerchantApplication, AppSettings, HandoffSurvey } from "@/types/merchant";
 
 // Caller identity for ownership-scoped access: a rep's application methods
 // mean "mine"; an admin's mean "all". Settings/submissions are global tables,
@@ -32,6 +32,7 @@ export interface IStorage {
   getApplication(scope: StorageScope, id: string): Promise<MerchantApplication | null>;
   saveApplication(scope: StorageScope, app: MerchantApplication): Promise<void>;
   deleteApplication(scope: StorageScope, id: string): Promise<void>;
+  saveHandoffSurvey(scope: StorageScope, id: string, survey: HandoffSurvey): Promise<boolean>;
   getSettings(): Promise<AppSettings>;
   saveSettings(scope: StorageScope, s: AppSettings): Promise<void>;
   // Customer-scoped access — a separate scoping dimension from StorageScope's
