@@ -1751,3 +1751,41 @@ describe("the first Mega Kiosk at $1,500", () => {
     expect(adjustmentsFromQuoteLines(q.quoteLines)[MEGA_PRODUCT_ID]).toBeUndefined();
   });
 });
+
+describe("no discount cap on install and training (2026-12-03)", () => {
+  const svc = INCLUDED_SERVICE_PRODUCTS.map(s => s.hubspotProductId);
+  for (const id of svc) {
+    it(`allows 100% off ${id} with a low cap, no blocker, no override`, () => {
+      const q = buildQuote("all_in_one", [line("POS Unit", 1)], [], CATALOG, { [id]: { discountPercent: 100 } }, 10);
+      expect(q.blockers).toEqual([]);
+      expect(q.overrides.filter(o => o.productId === id)).toEqual([]);
+      expect(q.quoteLines.find(l => l.hubspotProductId === id)?.discountPercent).toBe(100);
+    });
+  }
+
+  it("still raises an override for a normal hardware line over the cap", () => {
+    const id = find("POS Unit").hubspotProductId;
+    const q = buildQuote("all_in_one", [line("POS Unit", 1)], [], CATALOG, { [id]: { discountPercent: 60 } }, 10);
+    expect(q.overrides).toContainEqual(expect.objectContaining({ kind: "discount", productId: id }));
+  });
+});
+
+describe("excludeFromHardwareCommission through the pipeline (2026-12-03)", () => {
+  it("survives build and reopen via adjustmentsFromQuoteLines", () => {
+    const id = find("POS Unit").hubspotProductId;
+    const q = buildQuote("all_in_one", [line("POS Unit", 1)], [], CATALOG, { [id]: { excludeFromHardwareCommission: true } }, 100);
+    expect(q.quoteLines.find(l => l.hubspotProductId === id)?.excludeFromHardwareCommission).toBe(true);
+    expect(adjustmentsFromQuoteLines(q.quoteLines)[id]).toEqual({ excludeFromHardwareCommission: true });
+  });
+
+  it("is copied to both halves of a split line", () => {
+    const id = find("POS Unit").hubspotProductId;
+    const q = buildQuote(
+      "all_in_one", [line("POS Unit", 3)], [], CATALOG,
+      { [id]: { discountPercent: 100, discountQty: 1, excludeFromHardwareCommission: true } }, 100
+    );
+    const halves = q.quoteLines.filter(l => l.hubspotProductId === id);
+    expect(halves).toHaveLength(2);
+    expect(halves.every(l => l.excludeFromHardwareCommission === true)).toBe(true);
+  });
+});

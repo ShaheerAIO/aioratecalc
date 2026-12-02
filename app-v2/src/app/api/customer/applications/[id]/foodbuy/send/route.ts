@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getCustomerSession } from "@/lib/auth/getCustomerSession";
 import { postgresStorage } from "@/lib/storage/postgresAdapter";
 import { sendFoodbuyEnrollmentEmail } from "@/lib/adapters/email";
-import { attachFileToCompanyNote, uploadHubspotFile } from "@/lib/adapters/hubspot";
+import { attachFileToCompanyNote, syncDealFromApplication, uploadHubspotFile } from "@/lib/adapters/hubspot";
 import { getFoodbuyRepEmail } from "@/lib/foodbuyPolicy";
 import { buildFoodbuyFormFileName, parseFoodbuyForm, toSavedForm, validateFoodbuyForm } from "@/lib/foodbuyForm";
 import { renderFoodbuyPdf } from "@/lib/foodbuyPdf";
@@ -70,7 +70,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   }
 
   const sentAt = new Date().toISOString();
-  ids = { ...ids, sentAt, sentSha256: sha, form: toSavedForm(data) };
+  ids = { ...ids, sentAt, signedAt: sentAt, sentSha256: sha, form: toSavedForm(data) };
   // An EIN first typed here is kept as the business's EIN, so the next visit
   // pre-fills it. Only when none is held: a different one typed here doesn't
   // replace the confirmed EIN (the one on the HubSpot Company).
@@ -83,6 +83,15 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   } catch (err) {
     // The email is out; failing to record it only costs the duplicate guard.
     console.error(`Foodbuy send record failed (application ${id}):`, err instanceof Error ? err.message : err);
+  }
+
+  // Push the signing date to the deal. Best-effort and silent, like the filing.
+  if (app.hubspotDealId) {
+    try {
+      await syncDealFromApplication({ ...app, foodbuyIds: ids });
+    } catch (err) {
+      console.error(`Foodbuy deal sync failed (application ${id}):`, err instanceof Error ? err.message : err);
+    }
   }
 
   await fileOnHubspot(session.userId, id, app.tenantLink?.hubspotCompanyId, businessName, bytes, sha, ids);

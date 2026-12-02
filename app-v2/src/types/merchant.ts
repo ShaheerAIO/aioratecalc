@@ -430,6 +430,11 @@ export type QuoteLine = {
    */
   discountPercent?: number | null;
   /**
+   * Set by the rep's "Remove from Hardware Commissions" tick (2026-12-03):
+   * `lineHardwareCommission` returns status "excluded". Not a HubSpot property.
+   */
+  excludeFromHardwareCommission?: boolean;
+  /**
    * A discount in DOLLARS off this line's total, as an alternative to
    * `discountPercent` (2026-10-14). Mutually exclusive with it — the two are
    * never both set, and `applyLineAdjustment` clears whichever the rep's
@@ -580,6 +585,11 @@ export type LineAdjustment = {
    */
   discountQty?: number | null;
   billingStart?: BillingStart | null;
+  /**
+   * "Remove from Hardware Commissions" (2026-12-03): the line earns no rep/rsm
+   * hardware commission. Only for Alex-approved discounts. Never sent to HubSpot.
+   */
+  excludeFromHardwareCommission?: boolean;
   /**
    * Per-UNIT edits, for a line with more than one unit on it: entry `i` is the
    * discount and billing start of the i-th chargeable unit. Present means the
@@ -1122,7 +1132,11 @@ export type FoodbuySavedForm = Omit<FoodbuyFormData, "business" | "accept" | "si
 // to the Foodbuy rep. So there's nothing to poll for status; this records
 // when the customer first previewed their agreement and when it was sent.
 export type FoodbuyIds = {
-  generatedAt: string;
+  // First time the customer opened the Foodbuy page (set once, never
+  // overwritten). Feeds the deal's `foodbuy_page_opened` checkbox.
+  openedAt?: string;
+  // Optional since 2026-12-03: a row can now exist with only `openedAt`.
+  generatedAt?: string;
   // The customer's exported PDF, filed on their HubSpot Company (Files API
   // upload + a note carrying it as an attachment). All optional: the upload is
   // best-effort and a row that never got one is normal. `hubspotFileSha256`
@@ -1136,6 +1150,10 @@ export type FoodbuyIds = {
   // (api/customer/applications/[id]/foodbuy/send). The hash makes a second
   // press with the same PDF a no-op; a corrected export sends again.
   sentAt?: string;
+  // The date the customer signed the agreement. Equal to sentAt today (the
+  // signing date printed on the form is the day it is sent); kept separate so
+  // the deal property can diverge later.
+  signedAt?: string;
   sentSha256?: string;
   // The answers from the last send, minus the EIN (kept on business.ein) and
   // signature (see FoodbuySavedForm). Pre-fills the form on the next visit.

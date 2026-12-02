@@ -475,6 +475,32 @@ describe("buildDealProperties", () => {
   });
 });
 
+describe("buildDealProperties: Foodbuy", () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+  const sent = { generatedAt: "2026-12-03T10:00:00.000Z", sentAt: "2026-12-03T11:00:00.000Z" };
+
+  it("writes foodbuy_agreement_signed_date once sent, from signedAt before sentAt", () => {
+    expect(buildDealProperties(appAt("merchant_filling", { foodbuyIds: sent })).foodbuy_agreement_signed_date)
+      .toBe("2026-12-03T11:00:00.000Z");
+    const p = buildDealProperties(appAt("merchant_filling", { foodbuyIds: { ...sent, signedAt: "2026-12-02T09:00:00.000Z" } }));
+    expect(p.foodbuy_agreement_signed_date).toBe("2026-12-02T09:00:00.000Z");
+  });
+
+  it("omits it when not sent", () => {
+    expect(buildDealProperties(appAt("merchant_filling", { foodbuyIds: { generatedAt: "x" } })))
+      .not.toHaveProperty("foodbuy_agreement_signed_date");
+    expect(buildDealProperties(appAt("merchant_filling"))).not.toHaveProperty("foodbuy_agreement_signed_date");
+  });
+
+  it("writes foodbuy_page_opened only when opened AND the env flag is on", () => {
+    const app = appAt("merchant_filling", { foodbuyIds: { openedAt: "2026-12-03T10:00:00.000Z" } });
+    expect(buildDealProperties(app)).not.toHaveProperty("foodbuy_page_opened");
+    vi.stubEnv("HUBSPOT_FOODBUY_PAGE_OPENED_ENABLED", "true");
+    expect(buildDealProperties(app).foodbuy_page_opened).toBe("true");
+    expect(buildDealProperties(appAt("merchant_filling"))).not.toHaveProperty("foodbuy_page_opened");
+  });
+});
+
 describe("buildDealAssociations", () => {
   it("associates the deal to its tenant Company", () => {
     expect(buildDealAssociations(appAt("quote_sent", { tenantLink: TENANT_LINK }))).toEqual([

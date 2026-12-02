@@ -66,7 +66,7 @@ export function checklistNotice(
     title: "One step left: your bank details",
     body:
       "Thanks for signing your quote. We still need the bank account you'd like to pay from " +
-      "before we can create your account and open the rest of the steps below. It's the same " +
+      "before we can create your account and open the rest of the steps below (Foodbuy is open now). It's the same " +
       "secure page you signed on, and it only takes a minute.",
     ...(opts?.billingHref ? { href: opts.billingHref, ctaLabel: "Enter Billing Details" } : {}),
   };
@@ -183,6 +183,9 @@ function applyLock(
   if (m.status === "complete") return m;
   if (m.key === "quote") return m;
   if (quoteAccepted) return m;
+  // Foodbuy opens once the quote is SIGNED, even if unpaid (field feedback
+  // 2026-12-03). Adyen and payroll stay locked until payment.
+  if (m.key === "foodbuy" && signedWithoutPaying) return m;
   return {
     ...m,
     locked: signedWithoutPaying

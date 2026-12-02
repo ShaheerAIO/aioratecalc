@@ -26,6 +26,15 @@ export function hardwareCommissionWritebackEnabled(): boolean {
   return process.env.HARDWARE_COMMISSION_WRITEBACK_ENABLED === "true";
 }
 
+// `foodbuy_page_opened` (deal single-checkbox) is created by hand in the portal
+// by the product owner. v3 PATCH 400s the WHOLE request on one unknown property,
+// so until it exists the write is BEHIND AN ENV FLAG, DEFAULT OFF; exactly "true"
+// turns it on. `foodbuy_agreement_signed_date` already exists (verified live
+// 2026-12-03) and is only written once the agreement is sent, so it is not gated.
+export function foodbuyPageOpenedEnabled(): boolean {
+  return process.env.HUBSPOT_FOODBUY_PAGE_OPENED_ENABLED === "true";
+}
+
 // AIO's real sales pipeline. Its *id* is the literal string "default" but its
 // *label* is "Sales " and it carries 17 custom, mostly-numeric stage ids
 // (verified live against portal 244508708, 2026-09-21 — do not re-probe). The
@@ -353,6 +362,11 @@ export function buildDealProperties(app: MerchantApplication): Record<string, st
       props.rsm_commission = String(Math.round(commission.rsm * 100) / 100);
     }
   }
+  // Foodbuy (2026-12-03). Signing date as ISO (HubSpot datetime accepts ISO or
+  // ms epoch); omitted until the agreement has actually been sent.
+  const foodbuySigned = app.foodbuyIds?.signedAt || app.foodbuyIds?.sentAt;
+  if (foodbuySigned) props.foodbuy_agreement_signed_date = foodbuySigned;
+  if (app.foodbuyIds?.openedAt && foodbuyPageOpenedEnabled()) props.foodbuy_page_opened = "true";
   // No warn on the unmapped branch: STAGE_MAP is now a deliberately PARTIAL
   // milestone map (see its own comment), so an app.stage with no HubSpot
   // target is the normal, designed case for five real stages — not an

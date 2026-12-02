@@ -1,4 +1,8 @@
 import Link from "next/link";
+import { after } from "next/server";
+import { getCustomerSession } from "@/lib/auth/getCustomerSession";
+import { postgresStorage } from "@/lib/storage/postgresAdapter";
+import { syncDealFromApplication } from "@/lib/adapters/hubspot";
 import { getMyApplicationAction } from "@/lib/actions/customer";
 import FoodbuyOnboardStep from "@/components/customer/FoodbuyOnboardStep";
 import styles from "../../../customer.module.css";
@@ -38,6 +42,29 @@ export default async function CustomerFoodbuyPage({ params }: { params: Promise<
         </div>
       </div>
     );
+  }
+
+  // Record the first open (never overwritten). The row write is one cheap
+  // update; the deal sync runs after the response so it never blocks render.
+  if (!app.foodbuyIds?.openedAt) {
+    const session = await getCustomerSession();
+    if (session) {
+      try {
+        const foodbuyIds = { ...app.foodbuyIds, openedAt: new Date().toISOString() };
+        await postgresStorage.updateApplicationAsCustomer(session.userId, id, { foodbuyIds });
+        if (app.hubspotDealId) {
+          after(async () => {
+            try {
+              await syncDealFromApplication({ ...app, foodbuyIds });
+            } catch (err) {
+              console.error(`Foodbuy opened deal sync failed (application ${id}):`, err instanceof Error ? err.message : err);
+            }
+          });
+        }
+      } catch (err) {
+        console.error(`Foodbuy opened record failed (application ${id}):`, err instanceof Error ? err.message : err);
+      }
+    }
   }
 
   return (

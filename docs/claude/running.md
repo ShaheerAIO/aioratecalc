@@ -93,6 +93,10 @@ HUBSPOT_BILLING_PRIVATE_APP_TOKEN  # separate "EasyOB Billing" app: products (ne
                             # without it every quote send refuses `sender_unverified`.
                             # Deliberately a second token so billing write
                             # scopes don't widen what the sync path can reach.
+HUBSPOT_FOODBUY_PAGE_OPENED_ENABLED  # must be exactly "true". DEFAULT OFF — gates writing the deal
+                            # checkbox `foodbuy_page_opened` (hubspot.ts buildDealProperties). Turn on
+                            # ONLY after the product owner has created that deal property: v3 PATCH
+                            # rejects the whole deal update on one unknown property.
 HARDWARE_COMMISSION_WRITEBACK_ENABLED  # must be exactly "true". DEFAULT OFF — gates the
                             # rep_commission/rsm_commission deal writeback in hubspot.ts so the
                             # product owner can inspect the first computed figures before they

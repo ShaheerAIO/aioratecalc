@@ -454,12 +454,12 @@ describe("buildQuote with adjustments", () => {
     expect(install.discountPercent).toBe(50);
   });
 
-  // The cap bounds rep discretion, and a figure the rep chose on a comped line
-  // is still rep discretion — only the policy 100% is exempt.
-  it("still caps a rep's own over-limit discount on a comped line", () => {
+  // Install/training have no cap since 2026-12-03 (product owner), so an
+  // over-global-cap figure on them raises no override.
+  it("no longer caps a rep's own over-limit discount on install/training", () => {
     const adjustments: QuoteAdjustments = { [INSTALL_ID]: { discountPercent: 80 } };
     const built = buildQuote("all_in_one", picked, [], CATALOG, adjustments, 50);
-    expect(built.overrides.map(o => o.message).join(" ")).toMatch(/Onsite Installation.*80%/);
+    expect(built.overrides.map(o => o.message).join(" ")).not.toMatch(/Onsite Installation/);
   });
 
   // The failure this is here to prevent: a rep touches an unrelated control on

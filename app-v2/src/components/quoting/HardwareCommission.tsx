@@ -49,6 +49,10 @@ export function LineCommissionNote({
 
   if (c.status === "recurring" || c.status === "included" || c.status === "not_commissionable") return null;
 
+  if (c.status === "excluded") {
+    return <div className={className} data-commission="excluded">Excluded</div>;
+  }
+
   if (c.status === "no_cost" || c.status === "no_rate") {
     const why = `${c.status === "no_cost" ? "No cost on file" : "No commission rate on file"} — commission not calculated`;
     return (
@@ -79,7 +83,7 @@ export function LineCommissionNote({
 export function hasLineCommissionNote(line: QuoteLine): boolean {
   const c = lineHardwareCommission(line);
   if (c.status === "recurring" || c.status === "included" || c.status === "not_commissionable") return false;
-  if (c.status === "no_cost" || c.status === "no_rate") return true;
+  if (c.status === "no_cost" || c.status === "no_rate" || c.status === "excluded") return true;
   return c.rep != null;
 }
 

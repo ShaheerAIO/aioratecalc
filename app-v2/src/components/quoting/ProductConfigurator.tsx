@@ -913,6 +913,7 @@ export default function ProductConfigurator({
       if (!merged.discountAmount) delete merged.discountAmount;
       if (!merged.discountQty) delete merged.discountQty;
       if (!merged.billingStart) delete merged.billingStart;
+      if (!merged.excludeFromHardwareCommission) delete merged.excludeFromHardwareCommission;
       if (Object.keys(merged).length) next[id] = merged;
       else delete next[id];
     }
@@ -1296,6 +1297,18 @@ export default function ProductConfigurator({
                   );
                 })}
               </div>
+            )}
+
+            {l.billingFrequency === "one_time" && !billedSeparately && (
+              <label className={styles.adjustField} title="Only for Alex-approved discounts. Should be very rare.">
+                <input
+                  type="checkbox"
+                  checked={l.excludeFromHardwareCommission === true}
+                  onChange={e => setAdjustment(id, { excludeFromHardwareCommission: e.target.checked || undefined })}
+                />{" "}
+                <span className={styles.adjustLabel}>Remove from Hardware Commissions</span>
+                <span className={styles.adjustNote}> Only for Alex-approved discounts. Should be very rare.</span>
+              </label>
             )}
 
             {/* Discount and billing start are SEPARATED, each in its own
