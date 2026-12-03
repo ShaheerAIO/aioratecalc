@@ -416,9 +416,9 @@ export function processesCardNotPresentOnly(
 
 // Products a rep must not be able to put on a quote by hand. `listProducts()`
 // already drops the TEST product and anything inactive; these are the further
-// exclusions E2E-PLAN.md recommends.
+// exclusions the E2E plan recommended.
 //
-// OPEN DECISION (E2E-PLAN.md "Catalog data hygiene"): the plan *recommends*
+// OPEN DECISION (catalog data hygiene): the plan *recommends*
 // hiding these but nobody has signed off, so the list is named and commented
 // rather than inlined. Reverting any single entry is a one-line change.
 //   - the two "AIO Payment Processing" entries are $0 placeholders; processing
@@ -1808,7 +1808,7 @@ export function amountDueAtCheckout(lines: QuoteLine[]): number {
 // by non-engineers: renaming "Mega Kiosk" must not silently stop counting it.
 // The name stays as the fallback for a product created after this list.
 //
-// Rules confirmed by Steve 2026-08-18 (E2E-PLAN.md, "Which categories count"):
+// Rules confirmed by Steve 2026-08-18:
 // POS terminals count 1 each; a kiosk counts 1 each, NOT one per lane; MPOS and
 // Tableside AI Devices count. Payment terminals, card readers, customer-facing
 // displays, KDS, printers, menu boards, mounts, network gear and cash drawers

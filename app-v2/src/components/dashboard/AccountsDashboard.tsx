@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import {
   listApplicationsAction,
   listRepsAction,
+  reassignApplicationOwnerAction,
   sendMerchantOnboardingLinkAction,
   markApplicationClosedLostAction,
   searchTenantCompaniesAction,
@@ -397,6 +398,23 @@ export function AccountsDashboard({
   const updateOne = (updated: MerchantApplication) => {
     setApps(prev => prev.map(a => (a.id === updated.id ? updated : a)));
     setSelected(prev => (prev?.id === updated.id ? updated : prev));
+  };
+
+  const [reassigning, setReassigning]       = useState(false);
+  const [reassignError, setReassignError]   = useState<string | null>(null);
+  useEffect(() => setReassignError(null), [selected?.id]);
+  const reassignOwner = async (appId: string, ownerId: string) => {
+    setReassigning(true);
+    setReassignError(null);
+    try {
+      const { app, hubspot } = await reassignApplicationOwnerAction(appId, ownerId);
+      updateOne(app);
+      if (hubspot.status === "not_hubspot_user" || hubspot.status === "failed") setReassignError(hubspot.message);
+    } catch (e) {
+      setReassignError(e instanceof Error ? e.message : "Failed to change the rep");
+    } finally {
+      setReassigning(false);
+    }
   };
 
   // Accounts whose AIO provisioning cron has recorded an error and not since
@@ -1487,8 +1505,23 @@ export function AccountsDashboard({
                 {isAdmin && (
                   <Field
                     label="Rep (commission)"
-                    value={selectedRep?.name || selectedRep?.email || "Unassigned"}
-                    meta={selectedRep?.name ? selectedRep.email : undefined}
+                    value={
+                      <select
+                        className={styles.repSelect}
+                        value={selected.ownerUserId}
+                        disabled={reassigning}
+                        onChange={e => reassignOwner(selected.id, e.target.value)}
+                        aria-label="Rep for this account"
+                      >
+                        {!selectedRep && <option value={selected.ownerUserId}>Unassigned</option>}
+                        {reps.map(r => (
+                          <option key={r.id} value={r.id}>{r.name || r.email}</option>
+                        ))}
+                      </select>
+                    }
+                    meta={reassignError
+                      ? <span className={styles.repSelectError}>{reassignError}</span>
+                      : selectedRep?.name ? selectedRep.email : undefined}
                   />
                 )}
                 {selectedContact && (contactName || selectedContact.email) && (

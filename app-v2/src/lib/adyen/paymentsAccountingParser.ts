@@ -2,7 +2,7 @@
 // Pure functions, no I/O — the download lives in src/lib/adapters/adyenReports.ts
 // and the upsert in ./actualsIngest.ts, so this file is unit-testable on its own.
 //
-// Three traps this file exists to avoid (all verified live 2026-08-18, see E2E-PLAN.md):
+// Three traps this file exists to avoid (all verified live 2026-08-18):
 //
 //  1. Restaurants pre-auth (pre-auth → incremental auth → tip adjust), so one
 //     payment produces many rows. One day's file: 14,015 rows, ~3,468 payments.

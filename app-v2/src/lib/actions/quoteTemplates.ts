@@ -7,7 +7,7 @@ import { getEffectiveRole } from "@/lib/auth/getEffectiveRole";
 import { listQuoteTemplates, type QuoteTemplate } from "@/lib/adapters/hubspot";
 import type { QuoteType } from "@/types/merchant";
 
-// Seeded defaults — see app-v2/PHASE-E-SPEC.md §3.4/§10 O-1. These are the
+// Seeded defaults. These are the
 // fallback used whenever no policy row exists yet, so a fresh environment (or
 // one where the migration hasn't been applied) can still publish a Phase E
 // quote instead of hard-failing on a missing settings row.

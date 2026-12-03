@@ -1,16 +1,17 @@
 "use server";
 
 import { randomUUID } from "crypto";
-import { inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { shouldAdvance } from "@/lib/stages";
 import { postgresStorage } from "@/lib/storage/postgresAdapter";
 import { getEffectiveRole } from "@/lib/auth/getEffectiveRole";
 import { db } from "@/lib/db/client";
-import { customerLoginTokens, users } from "@/lib/db/schema";
+import { customerLoginTokens, merchantApplications, users } from "@/lib/db/schema";
 import { sendMagicLinkEmail, type SendMagicLinkResult } from "@/lib/adapters/email";
 import {
   searchTenantCompanies, getTenantCompany, createDeal, buildDealProperties,
   listDealsForCompany, searchDealsByName, getDealById, associateDealToCompany,
+  findOwnerByEmail, setDealOwner,
   type TenantCompany, type HubspotDeal,
 } from "@/lib/adapters/hubspot";
 import { resolveDealForCompany } from "@/lib/hubspotDeal";
@@ -48,12 +49,15 @@ export async function getApplicationAction(id: string): Promise<MerchantApplicat
 // otherwise un-lock a quote that went to `pending_approval` elsewhere, or
 // re-lock one an admin just approved. They are carried over from the stored
 // row, and start null on a new one.
+//
+// Same for `ownerUserId` on an existing row: only reassignApplicationOwnerAction
+// moves it, so a stale tab can't quietly hand an account back to its old rep.
 export async function saveApplicationAction(app: MerchantApplication): Promise<MerchantApplication> {
   const scope = await requireScope();
   const stored = await postgresStorage.getApplication(scope, app.id);
   const toSave: MerchantApplication = {
     ...app,
-    ownerUserId: app.ownerUserId || scope.userId,
+    ownerUserId: stored?.ownerUserId || app.ownerUserId || scope.userId,
     quoteStatus: stored?.quoteStatus ?? null,
     quoteApproval: stored?.quoteApproval ?? null,
     pendingDealChoice: stored?.pendingDealChoice ?? null,
@@ -135,6 +139,46 @@ export async function listRepsAction(): Promise<RepSummary[]> {
   return db.select({ id: users.id, name: users.name, email: users.email })
     .from(users)
     .where(inArray(users.role, ["rep", "admin"]));
+}
+
+// Admin-only: change which rep owns an account (commission attribution, the
+// rep's own account list, and who gets the quote-approval emails), then mirror
+// it onto the HubSpot deal's owner. The local change always stands; the
+// HubSpot half is best-effort and its outcome is returned for the admin to see.
+export type DealOwnerSync =
+  | { status: "updated" | "no_deal" }
+  | { status: "not_hubspot_user" | "failed"; message: string };
+
+export async function reassignApplicationOwnerAction(
+  id: string,
+  newOwnerId: string,
+): Promise<{ app: MerchantApplication; hubspot: DealOwnerSync }> {
+  const scope = await requireScope();
+  if (scope.role !== "admin") throw new Error("Admin only");
+  const [target] = await db.select({ role: users.role, disabledAt: users.disabledAt, email: users.email })
+    .from(users).where(eq(users.id, newOwnerId)).limit(1);
+  if (!target || target.role === "customer") throw new Error("New owner must be a rep or admin");
+  if (target.disabledAt) throw new Error("That user is disabled");
+  const [row] = await db.update(merchantApplications)
+    .set({ ownerUserId: newOwnerId })
+    .where(eq(merchantApplications.id, id))
+    .returning({ id: merchantApplications.id });
+  if (!row) throw new Error("Application not found");
+  const app = await postgresStorage.getApplication(scope, id);
+  if (!app) throw new Error("Application not found");
+
+  if (!app.hubspotDealId) return { app, hubspot: { status: "no_deal" } };
+  try {
+    const owner = await findOwnerByEmail(target.email);
+    if (!owner) {
+      return { app, hubspot: { status: "not_hubspot_user", message: `${target.email} isn't a HubSpot user, so the deal owner wasn't changed.` } };
+    }
+    await setDealOwner(app.hubspotDealId, owner.id);
+    return { app, hubspot: { status: "updated" } };
+  } catch (err) {
+    console.error(`[reassign] HubSpot deal ${app.hubspotDealId} owner update failed`, err);
+    return { app, hubspot: { status: "failed", message: "Rep changed here, but updating the HubSpot deal owner failed." } };
+  }
 }
 
 // ── Phase 3: tenant linkage ─────────────────────────────────────────────────

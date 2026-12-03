@@ -94,8 +94,7 @@ function DebugBillingBypass({ app, onUpdated }: Pick<Props, "app" | "onUpdated">
 }
 
 /**
- * The rep/admin HubSpot billing surface (PHASE-E-SPEC.md §5.7 / this task's
- * Deliverable 1). Read-only plus ONE write: Send Quote, which publishes to
+ * The rep/admin HubSpot billing surface. Read-only plus ONE write: Send Quote, which publishes to
  * HubSpot and is how the merchant ever sees a quote to sign.
  *
  * That button is the one-way door. Once `publishedAt` is set nothing below

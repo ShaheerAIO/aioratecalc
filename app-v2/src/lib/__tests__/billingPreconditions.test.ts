@@ -5,7 +5,7 @@ import { overrideFingerprint } from "@/lib/quoteOverrides";
 import type { CatalogProduct, MerchantApplication, QuoteLine, QuoteOverride, QuoteStatus } from "@/types/merchant";
 
 // The only compensating control left after the rep confirmation modal was
-// cancelled (PHASE-E-SPEC.md §6.2), so every branch gets its own case with its
+// cancelled, so every branch gets its own case with its
 // own code — a silently-skipped check here is a published, unamendable quote
 // with the wrong numbers on it.
 

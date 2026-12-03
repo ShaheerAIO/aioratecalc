@@ -13,8 +13,8 @@
 //      hs_invoice_link comes back, and whether the open invoice can still be
 //      PATCHed (the one-way-door question).
 //
-// Needs crm.objects.invoices.write on the EasyOB Billing private app — not
-// granted as of E2E-PLAN.md. A 403 MISSING_SCOPES on the create is that.
+// Needs crm.objects.invoices.write on the EasyOB Billing private app. A 403
+// MISSING_SCOPES on the create is that scope missing.
 //
 // ⚠️ CREATES REAL CRM OBJECTS and deletes nothing. A DRAFT invoice and its
 // line items can be deleted afterwards (DELETE /crm/v3/objects/invoices/{id}

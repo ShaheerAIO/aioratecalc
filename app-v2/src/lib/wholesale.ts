@@ -1,14 +1,10 @@
 // The commission/ARR margin — a SECOND, DELIBERATELY SEPARATE margin from
 // `derivePricing`'s `appliedTargetMargin` in pricing.ts. Provenance: the
-// product owner's 10/13 notes.md list, under "commissions calculator" /
-// "immediatley work on payments stuff":
+// product owner's 2026-10-13 notes:
 //
 //   Total Revenue   = (CP Rate × MonthlyVolume) + ((MonthlyVolume ÷ AvgTicket) × TxnFee)
 //   Total Take Rate = Total Revenue ÷ MonthlyVolume
 //   Margin          = Total Take Rate % − Wholesale %
-//
-// (notes.md prints the wholesale table as two separate columns, tickets then
-// percentages, one value per line — paired back up below.)
 //
 // DO NOT confuse this with `appliedTargetMargin`:
 //   - `appliedTargetMargin` (pricing.ts) is revenue over INTERCHANGE — what the

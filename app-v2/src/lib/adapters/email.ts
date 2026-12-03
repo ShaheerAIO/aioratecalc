@@ -237,8 +237,7 @@ async function send(
 
 // ── The template ────────────────────────────────────────────────────────────
 //
-// Hallmark, rendered for email. The app's design system (globals.css,
-// design.md) is CSS custom properties in oklch, and email is neither: no
+// Hallmark, rendered for email. The app's design system (globals.css) is CSS custom properties in oklch, and email is neither: no
 // `var()`, no oklch, no external stylesheet, no flexbox, and Outlook still
 // renders through Word. So the tokens are transcribed here as sRGB hex, and
 // they are the ONLY place in the codebase allowed to restate them — if a token

@@ -8,7 +8,7 @@
 // have actually been PAID — `hasBillingCompleted`, i.e. a HubSpot subscription
 // exists. That is correct and must stay correct. But it means the provisioning
 // chain cannot be exercised end-to-end without a real ACH payment, which
-// PAYMENT-TEST-PLAN.md §2.1 recommends against. The debug billing bypass does
+// we have decided against. The debug billing bypass does
 // not help either: it deliberately refuses to fabricate a subscription, for
 // exactly this reason (see lib/actions/debugBilling.ts).
 //

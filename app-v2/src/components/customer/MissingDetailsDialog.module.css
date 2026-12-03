@@ -1,4 +1,4 @@
-/* Hallmark · genre: modern-minimal · design-system: design.md · designed-as-app */
+/* Hallmark · genre: modern-minimal · designed-as-app */
 
 /* A native <dialog>, so the browser owns the focus trap, the Escape key and
    the inert background. ::backdrop only renders for showModal(), which is why

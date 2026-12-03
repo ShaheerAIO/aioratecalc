@@ -2,7 +2,7 @@
 
 The full tenant → location → Adyen-KYC chain was run live against **prod** with a dedicated service
 account and returned a real live Adyen KYC link. This doc is the wrap-up record for the module.
-See also: `src/lib/adapters/aioDashboard.ts` (the implementation), `ADYEN-KYC-LINK-QUESTIONS.md` and
+See also: `src/lib/adapters/aioDashboard.ts` (the implementation),
 `AIO-DASHBOARD-API-TRANSCRIPT.md` (the earlier internal-dev probe), and the memory note
 `easyob-prod-aio-service-account`.
 

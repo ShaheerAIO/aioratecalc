@@ -14,15 +14,30 @@ const saveApplication = vi.fn();
 vi.mock("@/lib/auth/getEffectiveRole", () => ({ getEffectiveRole }));
 vi.mock("@/lib/storage/postgresAdapter", () => ({ postgresStorage: { getApplication, saveApplication } }));
 vi.mock("@/lib/adapters/email", () => ({ sendMagicLinkEmail: vi.fn() }));
-vi.mock("@/lib/db/schema", () => ({ customerLoginTokens: {}, users: {} }));
-vi.mock("@/lib/db/client", () => ({ db: {} }));
+vi.mock("@/lib/db/schema", () => ({ customerLoginTokens: {}, merchantApplications: {}, users: {} }));
+vi.mock("drizzle-orm", async importOriginal => ({
+  ...(await importOriginal<typeof import("drizzle-orm")>()),
+  eq: () => ({}),
+}));
+// reassignApplicationOwnerAction: one users lookup, one update.
+const userRows = vi.fn();
+const updatedRows = vi.fn();
+const setOwner = vi.fn();
+const db = {
+  select: () => ({ from: () => ({ where: () => ({ limit: () => Promise.resolve(userRows()) }) }) }),
+  update: () => ({ set: (v: unknown) => { setOwner(v); return { where: () => ({ returning: () => Promise.resolve(updatedRows()) }) }; } }),
+};
+vi.mock("@/lib/db/client", () => ({ db }));
 vi.mock("@/lib/hubspotDeal", () => ({ resolveDealForCompany: vi.fn() }));
+const findOwnerByEmail = vi.fn();
+const setDealOwner = vi.fn();
 vi.mock("@/lib/adapters/hubspot", async importOriginal => ({
   ...(await importOriginal<typeof import("@/lib/adapters/hubspot")>()),
+  findOwnerByEmail, setDealOwner,
 }));
 vi.mock("@/lib/billing/publishBillingQuote", () => ({ buildAndPublishBillingQuote: vi.fn() }));
 
-const { saveApplicationAction } = await import("@/lib/actions/applications");
+const { saveApplicationAction, reassignApplicationOwnerAction } = await import("@/lib/actions/applications");
 
 const APPROVAL: QuoteApproval = {
   overrides: [{ kind: "cnp_rate", message: "Card-not-present rate 2.99% differs from the 2.49% policy rate", value: 299, limit: 249 }],
@@ -78,5 +93,80 @@ describe("saveApplicationAction — quote approval state is never the client's",
 
     const [, saved] = saveApplication.mock.calls[0] as [unknown, MerchantApplication];
     expect(saved).toMatchObject({ ownerUserId: "rep-1", quoteStatus: null, quoteApproval: null, pendingDealChoice: null });
+  });
+});
+
+describe("saveApplicationAction — the owner on an existing row is never the client's", () => {
+  it("keeps the stored owner when a stale admin tab still holds the old rep", async () => {
+    getEffectiveRole.mockResolvedValue({ userId: "admin-1", role: "admin" });
+    getApplication.mockResolvedValue(app({ ownerUserId: "rep-2" }));
+
+    await saveApplicationAction(app({ ownerUserId: "rep-1" }));
+
+    const [, saved] = saveApplication.mock.calls[0] as [unknown, MerchantApplication];
+    expect(saved.ownerUserId).toBe("rep-2");
+  });
+});
+
+describe("reassignApplicationOwnerAction", () => {
+  beforeEach(() => {
+    getEffectiveRole.mockResolvedValue({ userId: "admin-1", role: "admin" });
+    userRows.mockReturnValue([{ role: "rep", disabledAt: null, email: "joe@aioapp.com" }]);
+    updatedRows.mockReturnValue([{ id: "app-1" }]);
+    getApplication.mockResolvedValue(app({ ownerUserId: "rep-2", hubspotDealId: "deal-9" }));
+    findOwnerByEmail.mockResolvedValue({ id: "hs-166", email: "joe@aioapp.com", firstName: null, lastName: null });
+    setDealOwner.mockResolvedValue(undefined);
+  });
+
+  it("moves the account to the new rep and sets the HubSpot deal owner", async () => {
+    const result = await reassignApplicationOwnerAction("app-1", "rep-2");
+    expect(setOwner).toHaveBeenCalledWith({ ownerUserId: "rep-2" });
+    expect(result.app.ownerUserId).toBe("rep-2");
+    expect(findOwnerByEmail).toHaveBeenCalledWith("joe@aioapp.com");
+    expect(setDealOwner).toHaveBeenCalledWith("deal-9", "hs-166");
+    expect(result.hubspot).toEqual({ status: "updated" });
+  });
+
+  it("skips HubSpot when the account has no deal", async () => {
+    getApplication.mockResolvedValue(app({ ownerUserId: "rep-2", hubspotDealId: null }));
+    const result = await reassignApplicationOwnerAction("app-1", "rep-2");
+    expect(result.hubspot).toEqual({ status: "no_deal" });
+    expect(findOwnerByEmail).not.toHaveBeenCalled();
+  });
+
+  it("keeps the local change and says so when the new rep isn't a HubSpot user", async () => {
+    findOwnerByEmail.mockResolvedValue(null);
+    const result = await reassignApplicationOwnerAction("app-1", "rep-2");
+    expect(setOwner).toHaveBeenCalled();
+    expect(setDealOwner).not.toHaveBeenCalled();
+    expect(result.hubspot.status).toBe("not_hubspot_user");
+  });
+
+  it("keeps the local change and reports a failed HubSpot write", async () => {
+    setDealOwner.mockRejectedValue(new Error("500"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const result = await reassignApplicationOwnerAction("app-1", "rep-2");
+    expect(result.app.ownerUserId).toBe("rep-2");
+    expect(result.hubspot.status).toBe("failed");
+  });
+
+  it("refuses a rep", async () => {
+    getEffectiveRole.mockResolvedValue({ userId: "rep-1", role: "rep" });
+    await expect(reassignApplicationOwnerAction("app-1", "rep-1")).rejects.toThrow("Admin only");
+    expect(setOwner).not.toHaveBeenCalled();
+  });
+
+  it("refuses a customer or unknown user as the new owner", async () => {
+    userRows.mockReturnValue([{ role: "customer", disabledAt: null, email: "c@x.com" }]);
+    await expect(reassignApplicationOwnerAction("app-1", "c-1")).rejects.toThrow("rep or admin");
+    userRows.mockReturnValue([]);
+    await expect(reassignApplicationOwnerAction("app-1", "nobody")).rejects.toThrow("rep or admin");
+    expect(setOwner).not.toHaveBeenCalled();
+  });
+
+  it("refuses a disabled user", async () => {
+    userRows.mockReturnValue([{ role: "rep", disabledAt: new Date(), email: "joe@aioapp.com" }]);
+    await expect(reassignApplicationOwnerAction("app-1", "rep-2")).rejects.toThrow("disabled");
+    expect(setOwner).not.toHaveBeenCalled();
   });
 });

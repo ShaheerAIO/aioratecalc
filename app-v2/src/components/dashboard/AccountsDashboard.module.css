@@ -1,4 +1,4 @@
-/* Hallmark · genre: modern-minimal · macrostructure: Stat-Led · design-system: design.md
+/* Hallmark · genre: modern-minimal · macrostructure: Stat-Led
  * Shared dashboard for /rep and /admin. The same table + split-detail layout renders for
  * both roles; admin-only affordances (e.g. the Rep column) are toggled by the caller.
  * Merged from the former rep.module.css + admin.module.css, which this file replaces.
@@ -1229,3 +1229,18 @@ details[open] > .disclosureSummary::before { transform: rotate(90deg); }
 @container (max-width: 44rem) {
   .detailColumns { grid-template-columns: 1fr; }
 }
+
+/* Admin-only rep picker in the account detail ("Rep (commission)"). */
+.repSelect {
+  max-width: 100%;
+  padding: var(--space-xs) var(--space-sm);
+  background: var(--paper-2);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm, 6px);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+.repSelect:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.repSelectError { color: var(--danger); }

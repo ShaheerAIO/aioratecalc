@@ -7,8 +7,7 @@
 // in hs = margin x monthly volume x 12. not needed for marketing only."
 //
 // 2026-10-13: the product owner supplied the exact margin definition this
-// writes (notes.md, "commissions calculator" / "immediatley work on payments
-// stuff") — Total Take Rate minus a ticket-indexed Wholesale %, built in
+// writes — Total Take Rate minus a ticket-indexed Wholesale %, built in
 // `lib/wholesale.ts`. This REPLACES the margin this file used to use
 // (`derivePricing`'s `appliedTargetMargin`, revenue over interchange). It is
 // a DIFFERENT NUMBER, not a refinement of the old one — see wholesale.ts's

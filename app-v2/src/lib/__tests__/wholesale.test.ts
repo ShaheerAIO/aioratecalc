@@ -5,7 +5,7 @@ import {
 } from "@/lib/wholesale";
 import { RATE_MATRIX_TICKETS } from "@/lib/rateMatrix";
 
-// The commission/ARR margin — product owner, 10/13 notes.md:
+// The commission/ARR margin — product owner, 2026-10-13:
 //   Total Revenue   = (CP Rate × MonthlyVolume) + ((MonthlyVolume ÷ AvgTicket) × TxnFee)
 //   Total Take Rate = Total Revenue ÷ MonthlyVolume
 //   Margin          = Total Take Rate % − Wholesale %

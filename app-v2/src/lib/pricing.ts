@@ -93,7 +93,7 @@ export function blendedInterchangeEstimate(cpPct: number, cnpPct: number): numbe
 //
 // Deliberately absent: an assumed CURRENT effective rate. Quoting savings
 // without a statement would mean inventing what the merchant pays today
-// (PRICING-QUESTIONS #2, unanswered), so the config path quotes a rate and
+// (an open question to Steve), so the config path quotes a rate and
 // leaves CustomerSafeQuote's savings fields null instead.
 export const CONFIG_QUOTE_ASSUMPTIONS = {
   cardPresentPct: DEFAULT_CARD_PRESENT_PCT,

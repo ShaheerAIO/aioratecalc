@@ -650,7 +650,7 @@ export type OrderPoints = {
 };
 
 // The rep-entered basis for a quote when there's no statement to read it from
-// (E2E.md's "configs"). When an analysis exists its numbers win; this is also
+// (the "configs"). When an analysis exists its numbers win; this is also
 // what Phase G compares trailing actuals against.
 export type QuoteConfig = {
   avgTicket: number;
@@ -660,13 +660,13 @@ export type QuoteConfig = {
 // One subscription HubSpot created from a quote's checkout. PLURAL on the
 // application, because a quote produces one subscription per distinct
 // `recurringbillingfrequency` — verified against 45 of the 46 paid quotes in
-// the live portal, two of which produced two each (weekly + monthly)
-// (PAYMENT-TEST-PLAN.md §1.3). AIO's catalog mixes weekly platform lines with
+// the live portal, two of which produced two each (weekly + monthly).
+// AIO's catalog mixes weekly platform lines with
 // monthly add-ons, so a mixed quote routinely yields two.
 //
 // We never create these. HubSpot does, ~1–9 minutes after the buyer finishes
-// checkout — which is DAYS before the quote itself flips to `PAID`
-// (PAYMENT-TEST-PLAN.md §1.5). That ordering is why this snapshot, not the
+// checkout — which is DAYS before the quote itself flips to `PAID`.
+// That ordering is why this snapshot, not the
 // quote's `paymentStatus`, is what the customer's Billing module gates on.
 export type HubspotSubscriptionSnapshot = {
   subscriptionId: string;
@@ -676,7 +676,7 @@ export type HubspotSubscriptionSnapshot = {
   status: string | null;
   /** hs_payment_method, e.g. "ACH - 1117". Non-null is the proof that the buyer
    *  actually authorized at checkout; a hand-made billing-tool subscription
-   *  reads null here (PAYMENT-TEST-PLAN.md §1.2). */
+   *  reads null here. */
   paymentMethod: string | null;
   /** hs_recurring_billing_frequency — weekly vs monthly, i.e. the thing that
    *  split one quote into two subscriptions. */
@@ -695,7 +695,7 @@ export type HubspotSubscriptionSnapshot = {
 };
 
 // HubSpot billing linkage. The quote is BOTH the rep-visible CRM artifact and
-// the customer's checkout — see E2E-PLAN.md. We never create the subscription
+// the customer's checkout. We never create the subscription
 // or its recurring invoices; HubSpot does that when the customer pays the
 // quote. The one-time invoice is EasyOB's own — see HubspotInvoice.
 export type HubspotIds = {
@@ -703,7 +703,6 @@ export type HubspotIds = {
   // column (schema.ts), which is the one actually populated, read by five call
   // sites, and on the customer-writable whitelist. Adopting a JSONB copy would
   // create a SECOND deal per application until a backfill ran.
-  // See PHASE-E-SPEC.md §5.1 / O-14.
   quoteId: string | null;
   /** Which quote template this quote was built on (association typeId 286).
    *  Admin-configurable — the portal carries several ("AIO Quote v3",
@@ -717,7 +716,7 @@ export type HubspotIds = {
   contactId: string | null;
   /** hs_quote_link. Populated at publish, ~3s later. NOT a one-time-use link,
    *  so unlike Adyen/Check links it may be stored and re-served
-   *  (PHASE-E-SPEC.md §7.3). Re-read on null; never authoritative here. */
+   *  Re-read on null; never authoritative here. */
   quoteLink: string | null;
   /** ISO timestamp of the successful publish. THE one-way-door marker: null
    *  means the quote is still a DRAFT and still editable from EasyOB. A
@@ -726,8 +725,7 @@ export type HubspotIds = {
   /** hs_payment_status: PENDING | PROCESSING | PAID | PAYMENT_NOT_ENABLED.
    *  Calculated and read-only in HubSpot. Worth caching as the "the money
    *  actually moved" signal, but it lags checkout by a median 5.7 days (daily
-   *  ACH settlement batch) so it must NOT gate module completion
-   *  (PAYMENT-TEST-PLAN.md §1.5). */
+   *  ACH settlement batch) so it must NOT gate module completion. */
   paymentStatus: string | null;
   paymentDate: string | null;
   /** hs_quote_esign_status: NO_ESIGN_STATUS | PENDING_SIGNATURE | SIGNED.
@@ -759,7 +757,7 @@ export type HubspotIds = {
 };
 
 // The starting value for the conditional-claim lock that guards quote creation
-// against a concurrent double-click (PHASE-E-SPEC.md §5.6): claiming the row
+// against a concurrent double-click: claiming the row
 // means writing a non-null hubspotIds, so it has to be writable as a whole.
 export const EMPTY_HUBSPOT_IDS: HubspotIds = {
   quoteId: null,
@@ -833,7 +831,7 @@ export const EMPTY_HUBSPOT_INVOICE: HubspotInvoice = {
 // Worst-of first. A presentation choice, not a HubSpot concept: a mixed-frequency
 // quote has two subscriptions and the account is only as healthy as its sickest
 // one, so a canceled weekly platform line must not be masked by an active
-// monthly add-on (PAYMENT-TEST-PLAN.md §1.6).
+// monthly add-on.
 const SUBSCRIPTION_STATUS_SEVERITY = [
   "canceled",
   "unpaid",

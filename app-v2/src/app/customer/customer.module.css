@@ -1,4 +1,4 @@
-/* Hallmark · genre: modern-minimal · design-system: design.md · designed-as-app
+/* Hallmark · genre: modern-minimal · designed-as-app
  * macrostructure: App pages (authenticated customer) — panel surfaces, no boxed
  * stat cards. Shared across /customer, /customer/applications/[id], and the
  * edit/done sub-routes since they're all simple single-purpose content shells.
