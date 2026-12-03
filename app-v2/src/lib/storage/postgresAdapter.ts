@@ -44,7 +44,14 @@ export class PostgresAdapter implements IStorage {
   }
 
   async saveApplication(scope: StorageScope, app: MerchantApplication): Promise<void> {
-    if (scope.role !== "admin" && app.ownerUserId !== scope.userId) return;
+    if (scope.role !== "admin") {
+      if (app.ownerUserId !== scope.userId) return;
+      // The stored owner decides, not the one the browser sent: a rep whose
+      // account was reassigned must not be able to write it (or take it back).
+      const [existing] = await db.select({ ownerUserId: merchantApplications.ownerUserId })
+        .from(merchantApplications).where(eq(merchantApplications.id, app.id)).limit(1);
+      if (existing && existing.ownerUserId !== scope.userId) return;
+    }
     const values = appToRow(app);
     await dbWrite("save this application", () =>
       db

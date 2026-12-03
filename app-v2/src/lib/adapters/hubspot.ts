@@ -205,7 +205,7 @@ function billingHeaders() {
 // on the forward-only guard (guardDealStageProps).
 export const DEAL_PROPERTIES = ["dealname", "pipeline", "dealstage", "amount"] as const;
 
-// HUBSPOT_DEFINED deal → company, unlabeled (PAYMENT-TEST-PLAN.md §1.1; 5 is
+// HUBSPOT_DEFINED deal → company, unlabeled (5 is
 // the "Primary" labelled variant of the same pair). HubSpot marks a deal's
 // first company association primary on its own, so the unlabeled id is enough
 // to put the deal on the Company record where reps work it.
@@ -512,6 +512,20 @@ export async function moveDealToQuoteSentAtSend(dealId: string): Promise<boolean
     throw hubspotErr(`HubSpot deal ${dealId} move to Quote Sent failed`, res.status, await res.text());
   }
   return true;
+}
+
+/**
+ * Sets the deal's HubSpot owner (`hubspot_owner_id`) — the admin "change rep"
+ * action's mirror. `ownerId` must come from `findOwnerByEmail`. Throws on a
+ * failed PATCH; the caller keeps the local reassignment and reports it.
+ */
+export async function setDealOwner(dealId: string, ownerId: string): Promise<void> {
+  const res = await fetchWithRetry(`${BASE}/crm/v3/objects/deals/${dealId}`, {
+    method: "PATCH",
+    headers: billingHeaders(),
+    body: JSON.stringify({ properties: { hubspot_owner_id: ownerId } }),
+  });
+  if (!res.ok) throw hubspotErr(`HubSpot deal ${dealId} owner update failed`, res.status, await res.text());
 }
 
 async function dropBackwardStage(dealId: string, props: Record<string, string>): Promise<Record<string, string>> {
@@ -1897,7 +1911,7 @@ export async function clearCompanyEasyobLinks(): Promise<EasyobLinkBackfillSumma
 // decision by the product owner (2026-08-21), not an unfinished mapping — do
 // not "complete" it by adding one.
 //
-// PHASE-E-SPEC.md §3.3 asks for `P7D` on weekly lines, on the strength of the
+// The original billing spec asked for `P7D` on weekly lines, on the strength of the
 // spike. That is wrong, and the property is misnamed for what it does. Read
 // live from the portal 2026-08-21: `label: "Term"`, `type: string/text`,
 // `description: "Product recurring billing duration"`. It is a CONTRACT TERM
@@ -2161,7 +2175,7 @@ function lineItemKey(line: QuoteLine): string {
  * install and a weekly platform fee is a real, invoiceable error.
  *
  * `existingIds` are the ids created from `previousLines`, in that order. A
- * SHORTER id list is the partial-create case (PHASE-E-SPEC.md §5.5): the
+ * SHORTER id list is the partial-create case: the
  * unpaired previous lines simply have nothing to keep. A LONGER one means
  * stale ids we can no longer attribute — those go straight to `delete`.
  */

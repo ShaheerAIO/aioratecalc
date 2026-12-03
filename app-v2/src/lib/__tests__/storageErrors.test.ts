@@ -30,6 +30,8 @@ const throwingWrite = () => {
 };
 
 const db = {
+  // The rep-scope ownership check reads the stored row first; none exists here.
+  select: () => ({ from: () => ({ where: () => ({ limit: () => Promise.resolve([]) }) }) }),
   insert: () => ({
     values: () => ({
       onConflictDoUpdate: throwingWrite,
