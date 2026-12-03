@@ -89,7 +89,7 @@ const appWith = (hubspotIds: HubspotIds | null): MerchantApplication => ({ ...BA
 // rows that could only contradict each other.
 const billing = (app: MerchantApplication) => getOnboardingModules(app).find(m => m.key === "quote")!;
 
-describe("the quote & billing row — PAYMENT-TEST-PLAN.md §1.5 status matrix", () => {
+describe("the quote & billing row — status matrix", () => {
   it("is one row, not two", () => {
     const modules = getOnboardingModules(appWith({
       ...EMPTY_HUBSPOT_IDS, quoteId: "q1", publishedAt: "2026-08-01T00:00:00.000Z",
@@ -188,7 +188,7 @@ describe("the quote & billing row — PAYMENT-TEST-PLAN.md §1.5 status matrix",
     spy.mockRestore();
   });
 
-  // Common — 35 of 91 live subscriptions per PAYMENT-TEST-PLAN.md §1.6. These
+  // Common — 35 of 91 live subscriptions. These
   // must render explicitly and must never read as complete: a canceled or
   // unpaid subscription can still carry a leftover non-null paymentMethod
   // from when it was first authorized, so the "has payment method" complete

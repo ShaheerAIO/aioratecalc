@@ -16,7 +16,7 @@
 // success rules make a second or third attempt on an already-published quote
 // a no-op, never a risk.
 //
-// Graph (PHASE-E-SPEC.md §3.1):
+// Graph:
 //   Contact ──69/702──▶ Quote ──67──▶ line items
 //                         ├──64──▶ Deal   (1393 is added by HubSpot at publish)
 //                         └─286──▶ quote_template
@@ -63,7 +63,7 @@ import {
 import { canPublishBillingQuote, type PublishRefusal, type SenderResolution } from "@/lib/billing/preconditions";
 import { EMPTY_HUBSPOT_IDS, type HubspotIds, type MerchantApplication } from "@/types/merchant";
 
-// Association type ids from the quote (PHASE-E-SPEC.md §3.2, all verified live).
+// Association type ids from the quote (all verified live).
 // Never create deal↔quote 1393 — HubSpot adds that itself at publish.
 const QUOTE_TO_LINE_ITEM = 67;
 const QUOTE_TO_DEAL = 64;
@@ -72,12 +72,12 @@ const QUOTE_TO_SIGNER_CONTACT = 702;
 const QUOTE_TO_TEMPLATE = 286;
 
 // 90 days, matching what AIO's own live quotes carry (created 2026-08-21 →
-// expires 2026-11-20). PHASE-E-SPEC.md §3.4 defaulted to 30; that is the wrong
+// expires 2026-11-20). The original spec defaulted to 30; that is the wrong
 // direction to be wrong in. Expiry gates the buyer's E-SIGNATURE, and the
 // merchant signs on HubSpot's hosted page AFTER this publish, so a short window
 // can strand a merchant who takes a few weeks to get round to signing. It does
 // not gate settlement on an already-accepted quote — one live quote took
-// payment 8 days past its own expiry (PAYMENT-TEST-PLAN.md §1.8, O-8).
+// payment 8 days past its own expiry.
 const EXPIRY_DAYS = 90;
 
 // How long a claimed-but-unfinished build is assumed to still be running. The
@@ -153,8 +153,7 @@ function resolveSigner(
 
 /**
  * Who it comes from: the owning rep. `hs_sender_email` is the deal's own rep on
- * all 46 live paid quotes in the portal, never a shared mailbox
- * (PAYMENT-TEST-PLAN.md §1.8, O-1).
+ * all 46 live paid quotes in the portal, never a shared mailbox.
  *
  * TWO steps, and the second one is the point. Our `users` row supplies a
  * candidate address; HubSpot's own user list decides whether it is real.
@@ -323,7 +322,7 @@ export async function buildAndPublishBillingQuote(
   // ── Claim the build ───────────────────────────────────────────────────────
   // A read-then-write check cannot stop two CONCURRENT builds: both read
   // quoteId: null and both POST a quote, and the second one is unpublishable
-  // litter at best. The conditional claim (PHASE-E-SPEC.md §5.6) makes exactly
+  // litter at best. The conditional claim makes exactly
   // one of them the winner at the database.
   //
   // Two concurrent PUBLISHES need no such lock: HubSpot answers the second PATCH

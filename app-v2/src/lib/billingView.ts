@@ -17,8 +17,7 @@ import type { BillingFrequency, HubspotIds, HubspotSubscriptionSnapshot, Merchan
 // ── Money: recovering a per-cycle amount from HubSpot's own MRR ────────────
 
 // hs_recurring_billing_frequency values that actually appear on a live AIO
-// subscription (PHASE-E-SPEC.md §3.3 — only weekly/monthly are quotable
-// today). Anything else falls through to "unknown" rather than being guessed
+// subscription (only weekly/monthly are quotable today). Anything else falls through to "unknown" rather than being guessed
 // at, because inverting monthlyEquivalent() for an unconfirmed factor would
 // fabricate a number nobody verified.
 const KNOWN_SUBSCRIPTION_FREQUENCIES: readonly BillingFrequency[] = ["weekly", "monthly"];
@@ -166,7 +165,7 @@ export function hubspotCompanyUrl(companyId: string, portalId: string | undefine
 // ── Subscription status colour ──────────────────────────────────────────────
 
 // `paused` / `canceled` / `unpaid` / `past_due` are the NORMAL case here (35 of
-// 91 live subscriptions, per PHASE-E-SPEC.md), not an edge case, so they must
+// 91 live subscriptions), not an edge case, so they must
 // render as distinctly as `active` rather than falling through to one muted
 // "everything else" bucket. Colours reference the same semantic CSS custom
 // properties the rest of the app uses (globals.css) — this function only
@@ -194,7 +193,7 @@ export function subscriptionStatusColor(status: string | null | undefined): Stat
 
 // ── Payment lag ──────────────────────────────────────────────────────────────
 
-// Real, verified behaviour (PAYMENT-TEST-PLAN.md §1.5): hs_payment_status is
+// Real, verified behaviour: hs_payment_status is
 // a daily ACH settlement batch, so PAID lags the customer's actual checkout
 // by a median of 5.7 days. Surfaced as a constant so the panel's copy and any
 // future caller agree on the number instead of two hand-typed strings drifting.

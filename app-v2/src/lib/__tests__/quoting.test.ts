@@ -505,7 +505,7 @@ describe("groupProducts", () => {
 
 describe("quoteTotals — frequency-aware, never merged", () => {
   it("keeps a weekly platform fee and a one-time POS unit as separate numbers", () => {
-    // E2E-PLAN.md's Phase C verify case, on the retired weekly platform fee:
+    // The Phase C verify case, on the retired weekly platform fee:
     // nothing sellable bills weekly any more, but published quotes do.
     const lines = [toQuoteLine(RETIRED_WEEKLY_PLATFORM, 1), line("POS Unit", 1)];
     const t = quoteTotals(lines);

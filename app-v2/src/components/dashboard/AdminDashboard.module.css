@@ -1,4 +1,4 @@
-/* Hallmark · genre: modern-minimal · design-system: design.md
+/* Hallmark · genre: modern-minimal
  * Org-wide dashboard for /admin — metrics + per-rep breakdown sit above the
  * reused AccountsDashboard, so `.top` shares AccountsDashboard's max-width but
  * carries no bottom padding of its own (that comes from the reused component

@@ -245,7 +245,7 @@ export const merchantApplications = pgTable("merchant_applications", {
   // HubSpot billing. No stored checkout URL beyond hs_quote_link inside the blob,
   // and that one is re-readable from HubSpot rather than authoritative here.
   // We never write the subscription or its recurring invoices — HubSpot creates
-  // both when the customer pays the quote (see E2E-PLAN.md). The ONE invoice
+  // both when the customer pays the quote. The ONE invoice
   // EasyOB writes is the one-time invoice, in `hubspotInvoice` below.
   hubspotIds: jsonb("hubspot_ids").$type<MerchantApplication["hubspotIds"]>(),
   // The one-time invoice (migration 0028). Written ONLY by

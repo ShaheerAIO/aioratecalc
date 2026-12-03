@@ -5,7 +5,7 @@
 // voided through the API at all — voiding is HubSpot-UI-only. And the merchant
 // authorizes an ACH mandate against it at checkout.
 //
-// PHASE-E-SPEC.md §6.2 put a rep confirmation modal in front of that door: a
+// The original billing spec put a rep confirmation modal in front of that door: a
 // rendered document, plain-language irreversibility copy, and a typed-DBA gate.
 // That modal is CANCELLED — the build/publish now happens server-side inside the
 // customer's acceptance, with no human in the loop at all. This function is

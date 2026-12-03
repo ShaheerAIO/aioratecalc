@@ -1,5 +1,5 @@
-/* Hallmark · genre: modern-minimal · design-system: design.md · designed-as-app
- * macrostructure: Public lead-gen (no rep/admin nav, per design.md) — this file
+/* Hallmark · genre: modern-minimal · designed-as-app
+ * macrostructure: Public lead-gen (no rep/admin nav) — this file
  * only styles the invalid/expired-link state; the quote itself lives one route
  * below, in LeadQuoteView.tsx, styled separately.
  */

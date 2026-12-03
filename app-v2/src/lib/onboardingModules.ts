@@ -336,8 +336,8 @@ export function hasSignedWithoutPaying(hubspotIds: MerchantApplication["hubspotI
 // (src/components/dashboard/AccountsDashboard.tsx); a network call here would
 // fan out one HubSpot request per row.
 //
-// The status matrix below is PAYMENT-TEST-PLAN.md §1.5, NOT PHASE-E-SPEC.md
-// §7.2 — the spec's matrix gates completion on the quote's hs_payment_status,
+// The status matrix below deliberately differs from the original billing
+// spec's — that matrix gates completion on the quote's hs_payment_status,
 // but that field lags the customer's actual payment by a median of 5.7 days
 // (ACH settlement batch), while the subscription HubSpot creates from
 // checkout appears within 1–9 minutes. Gating on paymentStatus would tell a
@@ -376,7 +376,7 @@ function hostedQuoteRow(
 
   // Check the rolled-up "bad" subscription states BEFORE the "has a payment
   // method" complete-check below. subscriptionStatus is a worst-of rollup
-  // (PAYMENT-TEST-PLAN.md §1.6: canceled > unpaid > past_due > paused >
+  // (canceled > unpaid > past_due > paused >
   // expired > scheduled > active), so a subscription that is e.g. `canceled`
   // can still carry a non-null paymentMethod from when it was first
   // authorized. Checking these first stops a canceled/unpaid subscription

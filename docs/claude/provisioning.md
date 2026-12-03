@@ -23,8 +23,7 @@ works (`/customer/applications/[id]/continue`). The `legalEntityId` is obtainabl
 `/legalEntities/(LE\w+)` out of that URL: `accountDetails` comes back empty and `restaurant.accountId`
 stays null.
 
-Open asks, tracked in `app-v2/ADYEN-KYC-LINK-QUESTIONS.md` and
-`app-v2/AIO-DASHBOARD-API-TRANSCRIPT.md`. **None of them block flag-on any more** — the flag went
+Open asks, tracked in `app-v2/AIO-DASHBOARD-API-TRANSCRIPT.md`. **None of them block flag-on any more** — the flag went
 on 2026-10-14, because v1 of this product is HubSpot plus the Adyen KYC link and nothing else
 (product owner). Two were closed outright: the service account exists
 (`shaheer.hasnain+easyob@aioapp.com`) and the production base URL is known. Three remain, all
@@ -73,6 +72,10 @@ they wait:
   account with an unprovisioned `lastError`. The fix itself is human: reset the password at
   dashboard.aioapp.com, update `AIO_DASHBOARD_PASSWORD` in Vercel (`vercel env update … --value`; piping
   stdin needs a target and branch), redeploy.
+  Happened again 2026-11-25: AIO reset every user's password and re-enabled MFA org-wide after a security
+  issue. After the reset the service account still logged in with tokens and NO MFA challenge, so only the
+  password needed updating. If a login ever returns a `ChallengeName` instead of tokens, MFA has reached
+  this account: ask AIO to exempt it (email/SMS codes can't run unattended).
 - **PASSING `validateOnboardingFields` IS THE PRECONDITION FOR PROVISIONING, and the gate runs that
   exact function** (2026-10-14). `isReadyForAioProvisioning` used to check a business name and an
   owner email and nothing else, while AIO's `business/create` validates the whole point-of-contact

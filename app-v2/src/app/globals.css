@@ -1,7 +1,7 @@
 @import "tailwindcss";
 @import url("https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap");
 
-/* Hallmark · design system root — see design.md at project root for the full spec.
+/* Hallmark · design system root.
  * Studied-DNA from aioapp.com, refined through the admin dashboard redesign.
  * Do not hand-roll a local copy of these tokens in a page/component file —
  * reference them directly; add new tokens here if the system needs to grow. */
