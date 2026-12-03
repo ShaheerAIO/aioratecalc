@@ -1300,14 +1300,20 @@ export default function ProductConfigurator({
             )}
 
             {l.billingFrequency === "one_time" && !billedSeparately && (
-              <label className={styles.adjustCheck} title="Only for Alex-approved discounts. Should be very rare.">
+              <label className={styles.adjustCheck} title="Only for Alex-approved discounts. Needs admin approval.">
                 <input
                   type="checkbox"
                   checked={l.excludeFromHardwareCommission === true}
                   onChange={e => setAdjustment(id, { excludeFromHardwareCommission: e.target.checked || undefined })}
                 />
                 <span className={styles.adjustLabel}>Remove from Hardware Commissions</span>
-                <span className={styles.adjustNote}>Only for Alex-approved discounts. Should be very rare.</span>
+                <span className={styles.adjustNote}>Only for Alex-approved discounts. Needs admin approval.</span>
+                {/* A ticked line is a `commission_exclusion` override (2026-12-03).
+                    Shown here too, not only on the product row: derived lines
+                    (install, training) carry this drawer but no product row. */}
+                {l.excludeFromHardwareCommission === true && (
+                  <span className={styles.autoTag} data-testid="commission-exclusion-needs-approval">Needs admin approval</span>
+                )}
               </label>
             )}
 

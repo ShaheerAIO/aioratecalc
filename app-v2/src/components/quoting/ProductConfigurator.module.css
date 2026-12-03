@@ -752,6 +752,12 @@
   flex-basis: auto;
 }
 
+.adjustCheck .autoTag {
+  grid-column: 2;
+  grid-row: 3;
+  margin-top: 0;
+}
+
 .adjustLabel {
   font-size: 0.7rem;
   font-weight: 600;

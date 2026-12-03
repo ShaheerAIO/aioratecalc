@@ -12,9 +12,10 @@
 // built from. That is what lets the save, the approval and the publish gate
 // (`preconditions.ts`) all agree: each recomputes from the same row. The line
 // half is what `buildQuote` reports as `BuiltQuote.overrides` for those same
-// lines (it runs the same `adjustmentBlockers` sink and unit-cap sum over its
-// finished `quoteLines`); the plan-line id it also passes only changes a HARD
-// refusal, which a saved row can never carry.
+// lines (it runs the same `adjustmentBlockers` sink, unit-cap sum and
+// `commissionExclusionOverrides` over its finished `quoteLines`); the plan-line
+// id it also passes only changes a HARD refusal, which a saved row can never
+// carry.
 
 import { getMaxDiscountPercent, getPricingPreviewAction, getQuoteLimits } from "@/lib/actions/pricing";
 import { getRateMatrix } from "@/lib/actions/rateMatrix";
@@ -22,7 +23,8 @@ import { loadMarginReqs } from "@/lib/marginReqsLoader";
 import { getMarginFloor } from "@/lib/pricing";
 import { overrideFingerprint, rateOverrides } from "@/lib/quoteOverrides";
 import {
-  adjustmentBlockers, maxQtyFor, processesCardNotPresentOnly, quoteHasProcessing, quoteTypeOf,
+  adjustmentBlockers, commissionExclusionOverrides, maxQtyFor, processesCardNotPresentOnly, quoteHasProcessing,
+  quoteTypeOf,
 } from "@/lib/quoting";
 import { lookupCardPresentRate } from "@/lib/rateMatrix";
 import { adjustBpsRangeFor } from "@/lib/wholesale";
@@ -36,7 +38,7 @@ export type EvaluatedQuote = Pick<
 // against zero — the same posture the old `assertRateAboveFloor` took.
 const ZERO_FEE_OVERRIDES = { monthlyFee: 0, perTxnFee: 0, cpPerTxnFee: 0, cnpPerTxnFee: 0 };
 
-/** Discount caps and unit caps, read off the saved lines against today's limits. */
+/** Discount caps, unit caps and commission exclusions, read off the saved lines against today's limits. */
 async function lineOverrides(app: EvaluatedQuote): Promise<QuoteOverride[]> {
   const lines = app.quoteLines ?? [];
   if (!lines.length) return [];
@@ -60,6 +62,8 @@ async function lineOverrides(app: EvaluatedQuote): Promise<QuoteOverride[]> {
       });
     }
   }
+  // Lines removed from hardware commissions (2026-12-03), as buildQuote reports them.
+  out.push(...commissionExclusionOverrides(lines));
   return out;
 }
 
@@ -115,8 +119,8 @@ async function rateOverridesFor(app: EvaluatedQuote): Promise<QuoteOverride[]> {
 
 /**
  * Every limit this saved quote goes past that an admin may approve on it:
- * discount caps and unit caps first (the order `buildQuote` reports them in),
- * then the rates. Empty means it needs no approval.
+ * discount caps, unit caps and commission exclusions first (the order
+ * `buildQuote` reports them in), then the rates. Empty means it needs no approval.
  */
 export async function evaluateQuoteOverrides(app: EvaluatedQuote): Promise<QuoteOverride[]> {
   return [...(await lineOverrides(app)), ...(await rateOverridesFor(app))];

@@ -2641,6 +2641,29 @@ export function adjustmentBlockers(
 }
 
 /**
+ * Lines the rep ticked "Remove from Hardware Commissions" on (2026-12-03,
+ * product owner: "a rep can discount something to a customer and then exclude
+ * it from their commissions if it goes negative. It needs to be gated by
+ * approval."). Every one is an admin-approvable override, never a blocker:
+ * one per product, the way the unit cap is keyed, since a split line carries
+ * the tick on both halves. `value` 1 = excluded against a `limit` of 0, so an
+ * approval (`o.value >= 1`) covers it at publish. The message names the
+ * product only: no cost, no commission figure.
+ */
+export function commissionExclusionOverrides(lines: QuoteLine[]): QuoteOverride[] {
+  const names = new Map<string, string>();
+  for (const line of lines) {
+    if (line.excludeFromHardwareCommission === true && !names.has(line.hubspotProductId)) {
+      names.set(line.hubspotProductId, line.name);
+    }
+  }
+  return [...names].map(([productId, name]) => ({
+    kind: "commission_exclusion", productId, productName: name,
+    message: `${name}: removed from hardware commissions`, value: 1, limit: 0,
+  }));
+}
+
+/**
  * The arithmetic sanity checks: a quote nobody would knowingly send, as
  * distinct from a rep's edit being out of policy (`adjustmentBlockers`) or the
  * catalog being short a product (buildQuote's own).
@@ -2836,8 +2859,8 @@ export type BuiltQuote = {
   blockers: string[];
   /**
    * The limits this quote goes past that an admin may approve on this one
-   * quote (2026-11-02): a discount over its cap, a product over its unit cap.
-   * NOT in `blockers`. Empty means nothing here needs approval. The rate
+   * quote (2026-11-02): a discount over its cap, a product over its unit cap,
+   * a line removed from hardware commissions (2026-12-03). NOT in `blockers`. Empty means nothing here needs approval. The rate
    * overrides are not derived here — see `rateOverrides` (quoteOverrides.ts).
    */
   overrides: QuoteOverride[];
@@ -3081,6 +3104,7 @@ export function buildQuote(
       });
     }
   }
+  overrides.push(...commissionExclusionOverrides(quoteLines));
 
   return {
     quoteLines,

@@ -1,6 +1,6 @@
 import type { DealChoice } from "@/lib/hubspotDeal";
-/** A quote value past an admin-set limit that an admin may approve for this one quote. Units: cp_rate/cnp_rate in whole bps; discount in percent (cash discounts converted against the line's list amount); unit_cap in units. */
-export type QuoteOverrideKind = "cp_rate" | "cnp_rate" | "discount" | "unit_cap";
+/** A quote value past an admin-set limit that an admin may approve for this one quote. Units: cp_rate/cnp_rate in whole bps; discount in percent (cash discounts converted against the line's list amount); unit_cap in units; commission_exclusion is 1 (a line of that product removed from hardware commissions) against a limit of 0. */
+export type QuoteOverrideKind = "cp_rate" | "cnp_rate" | "discount" | "unit_cap" | "commission_exclusion";
 export interface QuoteOverride {
   kind: QuoteOverrideKind;
   productId?: string;
