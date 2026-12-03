@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { MerchantApplication, QuoteRates } from "@/types/merchant";
+import type { MerchantApplication, QuoteLine, QuoteRates } from "@/types/merchant";
 
 // approveQuoteAction — the admin half of draft quotes
 // + admin override approval (2026-11-02). Under test: admin only, only a
@@ -31,7 +31,7 @@ vi.mock("@/lib/actions/pricing", () => ({
 }));
 
 const { approveQuoteAction } = await import("@/lib/actions/quoteApproval");
-const { evaluateQuoteOverrides, quoteFingerprint } = await import("@/lib/quoteEvaluation");
+const { approvalCovers, evaluateQuoteOverrides, quoteFingerprint } = await import("@/lib/quoteEvaluation");
 
 const RATE_CARD = {
   cardPresentBps: Array.from({ length: 9 }, () => Array.from({ length: 9 }, () => 249)),
@@ -151,5 +151,58 @@ describe("approveQuoteAction", () => {
     getApplication.mockResolvedValue(await pending());
     await expect(approveQuoteAction("app-1")).resolves.toMatchObject({ quoteStatus: "approved", repNotified: false });
     expect(saveApplication).toHaveBeenCalledTimes(1);
+  });
+});
+
+// "Remove from Hardware Commissions" (2026-12-03, product owner: "It needs to
+// be gated by approval"). Judged off the PERSISTED lines, so the save, the
+// approval and the publish gate agree.
+describe("a line removed from hardware commissions", () => {
+  const POS: QuoteLine = {
+    hubspotProductId: "217445755632", name: "POS Unit", qty: 1, unitPrice: 749,
+    billingFrequency: "one_time", productType: "inventory",
+  };
+  const ticked = { ...POS, excludeFromHardwareCommission: true };
+  // No rates: nothing rate-side is judged, so the line half is all there is.
+  const row = (lines: QuoteLine[]) => base({ quoteRates: null, quoteLines: lines });
+
+  it("is a commission_exclusion override on the saved row", async () => {
+    expect(await evaluateQuoteOverrides(row([ticked]))).toEqual([{
+      kind: "commission_exclusion", productId: "217445755632", productName: "POS Unit",
+      message: "POS Unit: removed from hardware commissions", value: 1, limit: 0,
+    }]);
+    expect(await evaluateQuoteOverrides(row([POS]))).toEqual([]);
+  });
+
+  it("changes the fingerprint when ticked or unticked, so an approval stops covering it", async () => {
+    const on = row([ticked]);
+    const off = row([POS]);
+    const onOverrides = await evaluateQuoteOverrides(on);
+    expect(quoteFingerprint(on, onOverrides)).not.toBe(quoteFingerprint(off, []));
+    // Even with the override list held fixed, the line itself is in the hash.
+    expect(quoteFingerprint(on, onOverrides)).not.toBe(quoteFingerprint(off, onOverrides));
+
+    const approval = {
+      overrides: onOverrides, fingerprint: quoteFingerprint(on, onOverrides),
+      requestedAt: "2026-12-03T00:00:00.000Z", requestedByUserId: "rep-1",
+      approvedAt: "2026-12-03T01:00:00.000Z", approvedByUserId: "admin-1",
+    };
+    expect(approvalCovers({ ...on, quoteApproval: approval }, onOverrides)).toBe(true);
+    // Unticked since: the approval no longer covers what is on the row.
+    expect(approvalCovers({ ...off, quoteApproval: approval }, await evaluateQuoteOverrides(off))).toBe(false);
+    // An approval given before the tick doesn't cover it either.
+    const before = { ...approval, overrides: [], fingerprint: quoteFingerprint(off, []) };
+    expect(approvalCovers({ ...on, quoteApproval: before }, onOverrides)).toBe(false);
+  });
+
+  it("is approved by an admin, and refused if the tick changed after the request", async () => {
+    getApplication.mockResolvedValue(await pending({ quoteRates: null, quoteLines: [ticked] }));
+    await expect(approveQuoteAction("app-1")).resolves.toMatchObject({ quoteStatus: "approved" });
+
+    vi.clearAllMocks();
+    const requested = await pending({ quoteRates: null, quoteLines: [ticked] });
+    getApplication.mockResolvedValue({ ...requested, quoteLines: [POS] });
+    await expect(approveQuoteAction("app-1")).rejects.toThrow(/changed since approval was requested/);
+    expect(saveApplication).not.toHaveBeenCalled();
   });
 });

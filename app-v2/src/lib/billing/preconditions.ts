@@ -19,7 +19,7 @@
 
 import { toLineItemProperties } from "@/lib/adapters/hubspot";
 import {
-  adjustmentBlockers, checkoutAmountBlockers, deriveOrderPoints, maxQtyFor,
+  adjustmentBlockers, checkoutAmountBlockers, commissionExclusionOverrides, deriveOrderPoints, maxQtyFor,
   quoteTotals, resolvePlatformLine, quoteTypeOf, splitQuoteLines,
 } from "@/lib/quoting";
 import { overrideFingerprint } from "@/lib/quoteOverrides";
@@ -300,6 +300,17 @@ export function canPublishBillingQuote(input: CanPublishInput): CanPublishResult
         );
       }
     }
+  }
+  //     A line removed from hardware commissions (2026-12-03) publishes only
+  //     under an approval that still holds and names its product. The tick
+  //     never reaches HubSpot, but the commission written to the deal at
+  //     publish is computed without that line, so an unapproved one stops here.
+  for (const override of commissionExclusionOverrides(lines)) {
+    if (isApproved("commission_exclusion", override.productId, override.value)) continue;
+    add(
+      "commission_exclusion_not_approved",
+      `"${override.productName}" is removed from hardware commissions without an admin's approval. Untick it, or save the quote again to ask an admin to approve it.`
+    );
   }
 
   // 4c. Something is actually due at checkout. HubSpot answers a publish with

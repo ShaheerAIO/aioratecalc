@@ -718,3 +718,65 @@ describe("saveQuoteConfigurationAction — override approval", () => {
     expect(saveApplication).not.toHaveBeenCalled();
   });
 });
+
+// "Remove from Hardware Commissions" (2026-12-03, product owner: "It needs to
+// be gated by approval"): the same machinery as an over-cap discount.
+describe("saveQuoteConfigurationAction — a line removed from hardware commissions", () => {
+  const POS_ID = "217445755632";
+  const save = (exclude: boolean) => saveQuoteConfigurationAction({
+    applicationId: "app-1",
+    picks: [{ hubspotProductId: POS_ID, qty: 1 }],
+    channels: [],
+    adjustments: { ...PLAN_START, ...(exclude ? { [POS_ID]: { excludeFromHardwareCommission: true } } : {}) },
+    pricingModel: "2-tier",
+  });
+
+  it("puts a rep's save into pending_approval and opens a ticket naming the line", async () => {
+    const updated = await save(true);
+    expect(updated.quoteLines!.find(l => l.hubspotProductId === POS_ID)?.excludeFromHardwareCommission).toBe(true);
+    expect(updated.quoteStatus).toBe("pending_approval");
+    expect(updated.quoteApproval).toMatchObject({
+      requestedByUserId: "rep-1",
+      overrides: [{ kind: "commission_exclusion", productId: POS_ID, productName: "POS Unit", value: 1, limit: 0 }],
+    });
+    expect(updated.quoteApproval!.approvedAt).toBeUndefined();
+    expect(createApprovalTicket).toHaveBeenCalledTimes(1);
+    expect(createApprovalTicket.mock.calls[0][0].content).toContain("POS Unit: removed from hardware commissions");
+  });
+
+  it("self-approves an admin's save: stamped, no ticket", async () => {
+    getEffectiveRole.mockResolvedValue({ userId: "admin-1", role: "admin" });
+    const updated = await save(true);
+    expect(updated.quoteStatus).toBeNull();
+    expect(updated.quoteApproval).toMatchObject({
+      requestedByUserId: "admin-1", approvedByUserId: "admin-1",
+      overrides: [expect.objectContaining({ kind: "commission_exclusion" })],
+    });
+    expect(createApprovalTicket).not.toHaveBeenCalled();
+  });
+
+  it("an approval given before the tick doesn't cover it: the rep's re-save asks again", async () => {
+    const first = await save(false);
+    expect(first.quoteStatus).toBeNull();
+    expect(first.quoteApproval).toBeNull();
+    vi.clearAllMocks();
+    getRateMatrix.mockResolvedValue(FLAT_RATE_CARD);
+    createApprovalTicket.mockResolvedValue("ticket-10");
+    getApplication.mockResolvedValue(first);
+    expect((await save(true)).quoteStatus).toBe("pending_approval");
+    expect(createApprovalTicket).toHaveBeenCalledTimes(1);
+  });
+
+  it("unticking after an approval drops the override and the approval with it", async () => {
+    getEffectiveRole.mockResolvedValue({ userId: "admin-1", role: "admin" });
+    const approved = await save(true);
+    vi.clearAllMocks();
+    getRateMatrix.mockResolvedValue(FLAT_RATE_CARD);
+    getEffectiveRole.mockResolvedValue({ userId: "rep-1", role: "rep" });
+    getApplication.mockResolvedValue(approved);
+    const unticked = await save(false);
+    expect(unticked.quoteStatus).toBeNull();
+    expect(unticked.quoteApproval).toBeNull();
+    expect(createApprovalTicket).not.toHaveBeenCalled();
+  });
+});

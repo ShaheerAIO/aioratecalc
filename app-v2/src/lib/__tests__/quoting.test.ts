@@ -1789,3 +1789,44 @@ describe("excludeFromHardwareCommission through the pipeline (2026-12-03)", () =
     expect(halves.every(l => l.excludeFromHardwareCommission === true)).toBe(true);
   });
 });
+
+// Product owner, 2026-12-03: "a rep can discount something to a customer and
+// then exclude it from their commissions if it goes negative. It needs to be
+// gated by approval." A ticked line is an override, never a blocker.
+describe("a line removed from hardware commissions needs admin approval (2026-12-03)", () => {
+  const id = () => find("POS Unit").hubspotProductId;
+
+  it("reports exactly one commission_exclusion override and no blocker", () => {
+    const unticked = buildQuote("all_in_one", [line("POS Unit", 1)], [], CATALOG, {}, 100);
+    const ticked = buildQuote(
+      "all_in_one", [line("POS Unit", 1)], [], CATALOG, { [id()]: { excludeFromHardwareCommission: true } }, 100
+    );
+    expect(ticked.overrides).toEqual([{
+      kind: "commission_exclusion", productId: id(), productName: "POS Unit",
+      message: "POS Unit: removed from hardware commissions", value: 1, limit: 0,
+    }]);
+    expect(ticked.blockers).toEqual(unticked.blockers);
+  });
+
+  it("reports none on a quote with nothing ticked", () => {
+    const q = buildQuote("all_in_one", [line("POS Unit", 2), line("Cash Drawer", 1)], [], CATALOG, {}, 100);
+    expect(q.overrides.filter(o => o.kind === "commission_exclusion")).toEqual([]);
+    expect(q.overrides).toEqual([]);
+  });
+
+  it("is one override per product, even when the tick rides on both halves of a split line", () => {
+    const q = buildQuote(
+      "all_in_one", [line("POS Unit", 3)], [], CATALOG,
+      { [id()]: { discountPercent: 100, discountQty: 1, excludeFromHardwareCommission: true } }, 100
+    );
+    expect(q.quoteLines.filter(l => l.hubspotProductId === id())).toHaveLength(2);
+    expect(q.overrides.filter(o => o.kind === "commission_exclusion")).toHaveLength(1);
+  });
+
+  it("names no cost or commission figure in the message a rep reads", () => {
+    const { overrides } = buildQuote(
+      "all_in_one", [line("POS Unit", 1)], [], CATALOG, { [id()]: { excludeFromHardwareCommission: true } }, 100
+    );
+    expect(overrides[0].message).not.toMatch(/\$|\d/);
+  });
+});

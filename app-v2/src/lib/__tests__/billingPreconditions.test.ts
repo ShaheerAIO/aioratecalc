@@ -451,6 +451,48 @@ describe("canPublishBillingQuote", () => {
       const result = check({ ...approvedFor(pct60, [discountOverride(60)]), quoteStatus: "approved" });
       expect(codes(result)).toEqual(["quote_not_approved"]);
     });
+
+    // "Remove from Hardware Commissions" (2026-12-03, product owner: "It
+    // needs to be gated by approval").
+    describe("a line removed from hardware commissions", () => {
+      const excluded = [LINES[0], { ...LINES[1], excludeFromHardwareCommission: true }];
+      const exclusionOverride = (productId = POS_ID): QuoteOverride => ({
+        kind: "commission_exclusion", productId, productName: "POS Unit",
+        message: "POS Unit: removed from hardware commissions", value: 1, limit: 0,
+      });
+
+      it("refuses quote_not_approved while it waits on an admin", () => {
+        const result = check({ quoteLines: excluded, quoteStatus: "pending_approval" });
+        expect(codes(result)).toContain("quote_not_approved");
+      });
+
+      it("refuses a live quote whose tick has no approval at all", () => {
+        const result = check({ quoteLines: excluded, quoteStatus: null });
+        expect(codes(result)).toEqual(["commission_exclusion_not_approved"]);
+        if (!result.ok) expect(result.reasons[0].message).toMatch(/"POS Unit" is removed from hardware commissions/);
+      });
+
+      it("publishes once an admin's approval covers it", () => {
+        expect(check(approvedFor(excluded, [exclusionOverride()])).ok).toBe(true);
+      });
+
+      it("refuses when the approval was given before the tick (stale fingerprint)", () => {
+        const stale = approvedFor(excluded, [exclusionOverride()], { fingerprintLines: LINES });
+        expect(codes(check(stale))).toEqual(["commission_exclusion_not_approved"]);
+      });
+
+      it("refuses an approval nobody has signed off yet", () => {
+        const unsigned = approvedFor(excluded, [exclusionOverride()], { approvedAt: null });
+        expect(codes(check(unsigned))).toEqual(["commission_exclusion_not_approved"]);
+      });
+
+      it("refuses an approval of another kind or another product", () => {
+        expect(codes(check(approvedFor(excluded, [discountOverride(60)]))))
+          .toEqual(["commission_exclusion_not_approved"]);
+        expect(codes(check(approvedFor(excluded, [exclusionOverride(PLATFORM.hubspotProductId)]))))
+          .toEqual(["commission_exclusion_not_approved"]);
+      });
+    });
   });
 
   it("nets discounts into the totals it hands back for logging", () => {
