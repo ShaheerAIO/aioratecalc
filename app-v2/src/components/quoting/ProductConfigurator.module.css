@@ -720,6 +720,38 @@
   gap: 4px;
 }
 
+/* Checkbox inline with its label; the note sits under the label text. */
+.adjustCheck {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 8px;
+  row-gap: 2px;
+  align-items: center;
+  cursor: pointer;
+}
+
+.adjustCheck input[type="checkbox"] {
+  grid-column: 1;
+  grid-row: 1;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.adjustCheck .adjustLabel {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.adjustCheck .adjustNote {
+  grid-column: 2;
+  grid-row: 2;
+  flex-basis: auto;
+}
+
 .adjustLabel {
   font-size: 0.7rem;
   font-weight: 600;
