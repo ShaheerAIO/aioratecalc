@@ -1300,14 +1300,14 @@ export default function ProductConfigurator({
             )}
 
             {l.billingFrequency === "one_time" && !billedSeparately && (
-              <label className={styles.adjustField} title="Only for Alex-approved discounts. Should be very rare.">
+              <label className={styles.adjustCheck} title="Only for Alex-approved discounts. Should be very rare.">
                 <input
                   type="checkbox"
                   checked={l.excludeFromHardwareCommission === true}
                   onChange={e => setAdjustment(id, { excludeFromHardwareCommission: e.target.checked || undefined })}
-                />{" "}
+                />
                 <span className={styles.adjustLabel}>Remove from Hardware Commissions</span>
-                <span className={styles.adjustNote}> Only for Alex-approved discounts. Should be very rare.</span>
+                <span className={styles.adjustNote}>Only for Alex-approved discounts. Should be very rare.</span>
               </label>
             )}
 
