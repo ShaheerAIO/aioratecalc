@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { getLeadApplicationByToken, isQuoteLocked } from "@/lib/leadToken";
 import { rowToApp } from "@/lib/storage/applicationRow";
 import { analysisFromQuoteConfig } from "@/lib/pricing";
+import { quoteHasProcessing, quoteTypeOf } from "@/lib/quoting";
 import ConfirmDetailsForm from "@/components/customer/ConfirmDetailsForm";
 import styles from "./confirm.module.css";
 import leadStyles from "../lead.module.css";
@@ -74,6 +75,7 @@ export default async function LeadConfirmPage({ params }: { params: Promise<{ to
           businessName={app.business?.dba || app.business?.legalName || null}
           monthlyVolume={monthlyVolume}
           avgTicket={avgTicket}
+          showProcessing={quoteHasProcessing(quoteTypeOf(app.quoteType), app.quoteLines)}
           initial={{
             business: app.business ?? {},
             ownerContact: app.ownerContact ?? {},
