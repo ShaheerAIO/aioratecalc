@@ -24,6 +24,9 @@ type Props = {
   /** Shown locked beside the editable fields — see the pricing note below. */
   monthlyVolume: number | null;
   avgTicket: number | null;
+  /** False when the quote has no processing behind it (a Marketing Only
+   *  quote) — the Card Processing panel is then hidden. See `quoteHasProcessing`. */
+  showProcessing: boolean;
 };
 
 // The merchant's confirmation of their own details — the step that builds the
@@ -42,7 +45,7 @@ type Props = {
 // seconds before it is published irreversibly. Showing them anyway is the
 // point: the merchant can see what their quote was priced on, and the rep can
 // still change it, because nothing is published until this form is submitted.
-export default function ConfirmDetailsForm({ token, initial, businessName, monthlyVolume, avgTicket }: Props) {
+export default function ConfirmDetailsForm({ token, initial, businessName, monthlyVolume, avgTicket, showProcessing }: Props) {
   const [biz, setBiz] = useState<Partial<BusinessInfo>>(initial.business);
   const [owner, setOwner] = useState<Partial<OwnerContact>>(initial.ownerContact);
   const [proc, setProc] = useState<Partial<ProcessingInfo>>(initial.processing);
@@ -425,6 +428,7 @@ export default function ConfirmDetailsForm({ token, initial, businessName, month
         )}
       </div>
 
+      {showProcessing && (
       <div className={styles.panel}>
         <h2 className={styles.sectionTitle}>Card Processing</h2>
         {(monthlyVolume !== null || avgTicket !== null) && (
@@ -468,6 +472,7 @@ export default function ConfirmDetailsForm({ token, initial, businessName, month
           </div>
         </div>
       </div>
+      )}
 
       {err && (
         <div className={styles.errorBanner} role="alert">
