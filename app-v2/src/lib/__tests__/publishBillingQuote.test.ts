@@ -22,6 +22,7 @@ const ensureQuoteContact = vi.fn();
 const createQuoteLineItems = vi.fn();
 const deleteQuoteLineItem = vi.fn();
 const createDraftQuote = vi.fn();
+const updateDraftQuote = vi.fn();
 const associateQuote = vi.fn();
 const associateDealToContact = vi.fn();
 const writeCommissionToDeal = vi.fn();
@@ -101,6 +102,7 @@ vi.mock("@/lib/adapters/hubspot", async importOriginal => ({
   createQuoteLineItems,
   deleteQuoteLineItem,
   createDraftQuote,
+  updateDraftQuote,
   associateQuote,
   associateDealToContact,
   createDealLineItems,
@@ -110,7 +112,7 @@ vi.mock("@/lib/adapters/hubspot", async importOriginal => ({
 }));
 
 const { POST } = await import("@/app/api/lead/[token]/accept/route");
-const { buildAndPublishBillingQuote } = await import("@/lib/billing/publishBillingQuote");
+const { buildAndPublishBillingQuote, quoteExpirationDate } = await import("@/lib/billing/publishBillingQuote");
 const { rowToApp } = await import("@/lib/storage/applicationRow");
 
 const TOKEN = "tok-1";
@@ -247,7 +249,7 @@ let errorSpy: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   for (const fn of [
     syncDealFromApplication, sendMagicLinkEmail, ensureQuoteContact, createQuoteLineItems, findOwnerByEmail,
-    deleteQuoteLineItem, createDraftQuote, associateQuote, associateDealToContact,
+    deleteQuoteLineItem, createDraftQuote, updateDraftQuote, associateQuote, associateDealToContact,
     publishQuote, listProducts, resolveQuoteTemplate, writeCommissionToDeal, attachQuoteSummaryToDeal,
     createDealLineItems,
   ]) fn.mockReset();
@@ -468,6 +470,32 @@ describe("publishing the billing quote", () => {
     expect(deleteQuoteLineItem).not.toHaveBeenCalledWith("li-old-1");
     expect(storedIds()!.lineItemIds).toEqual(["li-old-1"]);
     expect(storedIds()!.splitBilling).toBe(true);
+  });
+
+  // Live 2026-12-08: a quote billing from 2027-01-20 was refused with
+  // EXPIRATION_DATE_AFTER_EARLIEST_LINE_ITEM_START_DATE (expiry 90 days out).
+  it("expires no later than the earliest fixed billing start date", () => {
+    const at = (date: string) => ({ ...line(PLATFORM), billingStart: { mode: "date" as const, date } });
+    expect(quoteExpirationDate([line(PLATFORM)], NOW)).toBe("2026-11-19");
+    expect(quoteExpirationDate([at("2026-10-01"), at("2026-09-15")], NOW)).toBe("2026-09-15");
+    expect(quoteExpirationDate([at("2027-01-20")], NOW)).toBe("2026-11-19");
+    expect(quoteExpirationDate([{ ...line(PLATFORM), billingStart: { mode: "days", days: 45 } }], NOW)).toBe("2026-11-19");
+  });
+
+  it("re-dates a stranded draft's expiry on retry", async () => {
+    row = baseRow({ hubspotIds: { ...EMPTY_HUBSPOT_IDS, quoteId: "quote-5", contactId: "contact-7" } });
+    await resume();
+    expect(createDraftQuote).not.toHaveBeenCalled();
+    expect(updateDraftQuote).toHaveBeenCalledWith("quote-5", { hs_expiration_date: "2026-11-19" });
+    expect(publishQuote).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves an already-published (LOCKED) draft to the publish step", async () => {
+    row = baseRow({ hubspotIds: { ...EMPTY_HUBSPOT_IDS, quoteId: "quote-5", contactId: "contact-7" } });
+    updateDraftQuote.mockRejectedValue(new Error('HubSpot quote quote-5 update failed: 400 {"category":"LOCKED"}'));
+    await resume();
+    expect(publishQuote).toHaveBeenCalledTimes(1);
+    expect(storedIds()!.lastSyncError).toBeNull();
   });
 
   it("treats HubSpot's LOCKED (already published) as success, not failure", async () => {

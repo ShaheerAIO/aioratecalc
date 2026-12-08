@@ -44,6 +44,7 @@ import {
   QUOTE_SENT_DEAL_STAGE,
   syncDealFromApplication,
   tenantCompanyId,
+  updateDraftQuote,
   type QuoteAssociation,
 } from "@/lib/adapters/hubspot";
 import { writeCommissionToDeal } from "@/lib/billing/commissionWriteback";
@@ -61,7 +62,7 @@ import {
   splitQuoteLines,
 } from "@/lib/quoting";
 import { canPublishBillingQuote, type PublishRefusal, type SenderResolution } from "@/lib/billing/preconditions";
-import { EMPTY_HUBSPOT_IDS, type HubspotIds, type MerchantApplication } from "@/types/merchant";
+import { EMPTY_HUBSPOT_IDS, type HubspotIds, type MerchantApplication, type QuoteLine } from "@/types/merchant";
 
 // Association type ids from the quote (all verified live).
 // Never create deal↔quote 1393 — HubSpot adds that itself at publish.
@@ -104,6 +105,22 @@ export type PublishBillingQuoteResult =
 
 function isoDate(d: Date): string {
   return d.toISOString().slice(0, 10);
+}
+
+/**
+ * The quote's expiry: 90 days out, or the earliest fixed billing start date if
+ * that comes first. HubSpot refuses to publish a quote that expires after a
+ * line's `hs_recurring_billing_start_date`
+ * (EXPIRATION_DATE_AFTER_EARLIEST_LINE_ITEM_START_DATE, seen live 2026-12-08
+ * on a quote starting 2027-01-20). A "days after checkout" start has no date,
+ * so it never constrains this.
+ */
+export function quoteExpirationDate(lines: QuoteLine[], now: Date = new Date()): string {
+  const cap = isoDate(new Date(now.getTime() + EXPIRY_DAYS * 24 * 60 * 60 * 1000));
+  const fixedStarts = lines.flatMap(l =>
+    l.billingFrequency !== "one_time" && l.billingStart?.mode === "date" ? [l.billingStart.date] : []
+  );
+  return [cap, ...fixedStarts].sort()[0];
 }
 
 function quoteTitle(app: MerchantApplication): string {
@@ -484,17 +501,27 @@ export async function buildAndPublishBillingQuote(
 
     // 3. The draft quote.
     step = "draft_quote";
+    const expirationDate = quoteExpirationDate(quoteLines);
     if (!ids.quoteId) {
-      const expiry = new Date(Date.now() + EXPIRY_DAYS * 24 * 60 * 60 * 1000);
       const { quoteId } = await createDraftQuote(
         draftQuoteProperties({
           title: quoteTitle(app),
-          expirationDate: isoDate(expiry),
+          expirationDate,
           terms: quoteTermsFor(quoteTypeOf(app.quoteType)),
         })
       );
       ids = { ...ids, quoteId, quoteTemplateId: template };
       await persist(app.id, ids);
+    } else {
+      // The one property that IS re-PATCHed on a resume: a draft stranded by
+      // the expiry-after-start refusal would otherwise fail the same way on
+      // every retry. LOCKED means it already published, which is the case the
+      // note below protects, so it is left to publishQuote to recognise.
+      try {
+        await updateDraftQuote(ids.quoteId, { hs_expiration_date: expirationDate });
+      } catch (err) {
+        if (!(err instanceof Error && err.message.includes("LOCKED"))) throw err;
+      }
     }
     // Deliberately NOT re-PATCHed on a resume. `publishedAt` being null does not
     // prove the quote is still a draft — a crash between HubSpot accepting the
