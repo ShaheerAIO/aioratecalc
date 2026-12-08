@@ -1429,6 +1429,19 @@ describe("the Website All-in-One includes", () => {
     expect(websiteLine(built.quoteLines).coveredByPackage).toBeUndefined();
   });
 
+  // Elizabeth Phillips, 2026-12-08: reopened All-in-One quotes lost the free
+  // Website's 45-day start, so it billed $0 at checkout and HubSpot refused it.
+  it("keeps its billing start when the quote is reopened", () => {
+    const id = find("Website").hubspotProductId;
+    const start = { mode: "days" as const, days: 45 };
+    const built = buildQuote("all_in_one", [line("POS Unit", 1), website()], [], CATALOG, { [id]: { billingStart: start } });
+    const reopened = adjustmentsFromQuoteLines(built.quoteLines);
+    expect(reopened[id]).toEqual({ billingStart: start });
+    const rebuilt = buildQuote("all_in_one", [line("POS Unit", 1), website()], [], CATALOG, reopened);
+    expect(websiteLine(rebuilt.quoteLines).billingStart).toEqual(start);
+    expect(websiteLine(rebuilt.quoteLines).discountPercent).toBe(100);
+  });
+
   it("applies the comp through the helper, which is the only thing the list drives", () => {
     expect(applyPlanIncludedWebsite("all_in_one", [website()])[0].coveredByPackage).toBe(PLATFORM_PRODUCTS.all_in_one.name);
     expect(applyPlanIncludedWebsite("order_pay_only", [website()])[0].coveredByPackage).toBeUndefined();

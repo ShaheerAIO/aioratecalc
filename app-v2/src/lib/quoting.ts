@@ -2788,6 +2788,14 @@ export function adjustmentsFromQuoteLines(lines: QuoteLine[] | null | undefined)
     }
   }
   for (const line of lines ?? []) {
+    // A covered line's 100% is policy, but its billing start is the rep's: the
+    // All-in-One's free Website is recurring and must keep the delay the rest
+    // of the quote has, or it bills $0 at checkout and HubSpot refuses it
+    // (Elizabeth Phillips, 2026-12-08).
+    if (line.coveredByPackage && line.billingStart && !perUnit.has(line.hubspotProductId)) {
+      out[line.hubspotProductId] = { ...out[line.hubspotProductId], billingStart: line.billingStart };
+      continue;
+    }
     if (line.coveredByPackage || line.firstMega || perUnit.has(line.hubspotProductId)) continue;
     const adjustment: LineAdjustment = {};
     if (isBilledSeparately(line)) {
