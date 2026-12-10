@@ -110,7 +110,7 @@ export type MailAttachment = { name: string; contentType: string; bytes: Uint8Ar
  * going to a merchant (the Foodbuy enrollment email replies to the merchant,
  * who is not who the mail is from).
  */
-type SendExtras = { replyTo?: ReplyToRep | null; attachments?: MailAttachment[] };
+type SendExtras = { replyTo?: ReplyToRep | null; attachments?: MailAttachment[]; cc?: string[] };
 
 function base64(bytes: Uint8Array): string {
   return Buffer.from(bytes).toString("base64");
@@ -131,6 +131,7 @@ async function sendViaGraph(
           subject,
           body: { contentType: "HTML", content: html },
           toRecipients: [{ emailAddress: { address: to } }],
+          ...(extras?.cc?.length ? { ccRecipients: extras.cc.map(address => ({ emailAddress: { address } })) } : {}),
           // ADDRESS stays the shared mailbox the request is addressed to —
           // changing it is what would need SendAs rights we don't have. Only
           // the display NAME varies with the rep; see senderDisplayName.
@@ -179,6 +180,7 @@ async function sendViaResend(
     body: JSON.stringify({
       from: `${senderDisplayName(rep)} <${FROM_ADDRESS}>`,
       to,
+      ...(extras?.cc?.length ? { cc: extras.cc } : {}),
       subject,
       html,
       // Resend's own reply_to param — honored independently of `from`, same
@@ -301,6 +303,8 @@ type Template = {
   repName?: string;
   /** Replaces the closing line, for mail that isn't going to a merchant. Plain text. */
   footer?: string;
+  /** The rep's personal note, shown above the body. Plain text; line breaks kept. */
+  note?: string;
 };
 
 function render(t: Template): string {
@@ -336,6 +340,10 @@ function render(t: Template): string {
 
     <tr><td class="card" style="background:${C.card};border:1px solid ${C.rule};border-radius:20px;padding:38px 36px;">
       <h1 style="margin:0 0 14px;font-family:${FONT};font-size:23px;line-height:1.25;font-weight:700;color:${C.ink};">${esc(t.heading)}</h1>
+      ${t.note ? `<div style="margin:0 0 20px;padding:14px 18px;border-left:3px solid ${C.accent};background:${C.paper};border-radius:0 12px 12px 0;">
+        <p style="margin:0 0 6px;font-family:${FONT};font-size:12px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:${C.ink3};">${t.repName ? `A note from ${esc(t.repName)}` : "A note from your AIO representative"}</p>
+        <p style="margin:0;font-family:${FONT};font-size:15px;line-height:1.6;color:${C.ink};">${esc(t.note).replace(/\r?\n/g, "<br>")}</p>
+      </div>` : ""}
       ${paragraphs}
       ${url && t.cta ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:26px 0 18px;"><tr>
         <td bgcolor="${C.accent}" style="border-radius:999px;">
@@ -401,10 +409,18 @@ export async function sendMagicLinkEmail(to: string, url: string): Promise<SendM
 // could establish one. See `ReplyToRep`'s own comment above for why this is a
 // reply-to + display name, never a true send-as. Optional — a lookup that
 // fails just means this email reads like every one sent before 10/13.
+//
+// `opts` (2026-12-11): `note` is the rep's optional personal note, typed at
+// send time and never stored. `ccRep` CCs `rep.email` — only meaningful with a
+// verified `rep`, and the caller sets it on the primary send only so the rep
+// isn't copied twice when a second address gets the same link.
 export async function sendLeadLinkEmail(
-  to: string, url: string, merchantName?: string, rep?: ReplyToRep | null
+  to: string, url: string, merchantName?: string, rep?: ReplyToRep | null,
+  opts?: { note?: string | null; ccRep?: boolean },
 ): Promise<SendMagicLinkResult> {
   const name = merchantName?.trim();
+  const note = opts?.note?.trim().slice(0, 1000) || undefined;
+  const cc = opts?.ccRep && rep?.email && rep.email.toLowerCase() !== to.trim().toLowerCase() ? [rep.email] : undefined;
   return send(
     to,
     "Your AIO Payments quote is ready",
@@ -419,9 +435,11 @@ export async function sendLeadLinkEmail(
       url,
       footnote: "This link is valid for 14 days.",
       repName: rep?.name,
+      note,
     }),
     url,
-    rep
+    rep,
+    cc ? { cc } : undefined
   );
 }
 

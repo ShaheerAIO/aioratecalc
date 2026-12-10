@@ -312,7 +312,18 @@ describe("resendLeadLinkAction — reply-to rep", () => {
     expect(resolveSender).toHaveBeenCalledWith("rep-1");
     expect(sendLeadLinkEmail).toHaveBeenCalledWith(
       "jane@testco.com", expect.stringContaining("/lead/tok-live"), "Test Co",
-      { email: "rita@aioapp.com", name: "Rita Rep" },
+      { email: "rita@aioapp.com", name: "Rita Rep" }, { ccRep: true },
+    );
+  });
+
+  it("passes the rep's personal note through to the email (2026-12-11)", async () => {
+    resolveSender.mockResolvedValue({ ok: true, email: "rita@aioapp.com", firstName: "Rita", lastName: "Rep", ownerId: "161" });
+
+    await resendLeadLinkAction("app-1", "  Great chatting today.  ");
+
+    expect(sendLeadLinkEmail).toHaveBeenCalledWith(
+      "jane@testco.com", expect.stringContaining("/lead/tok-live"), "Test Co",
+      { email: "rita@aioapp.com", name: "Rita Rep" }, { note: "Great chatting today.", ccRep: true },
     );
   });
 

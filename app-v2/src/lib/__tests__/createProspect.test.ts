@@ -624,7 +624,18 @@ describe("createProspectAction — reply-to rep (10/13)", () => {
     // it. See sendLeadLinkEmailWithOptionalRep's own comment.
     expect(sendLeadLinkEmail).toHaveBeenCalledWith(
       OWNER.email, expect.stringContaining("/lead/"), "Torta Palace",
-      { email: "rita@aioapp.com", name: "Rita Rep" },
+      { email: "rita@aioapp.com", name: "Rita Rep" }, { ccRep: true },
+    );
+  });
+
+  it("passes the rep's personal note to the quote email (2026-12-11)", async () => {
+    resolveSender.mockResolvedValue({ ok: true, email: "rita@aioapp.com", firstName: "Rita", lastName: "Rep", ownerId: "161" });
+
+    await createProspectAction({ ...baseInput(), personalNote: "Lovely to meet you." });
+
+    expect(sendLeadLinkEmail).toHaveBeenCalledWith(
+      OWNER.email, expect.stringContaining("/lead/"), "Torta Palace",
+      { email: "rita@aioapp.com", name: "Rita Rep" }, { note: "Lovely to meet you.", ccRep: true },
     );
   });
 

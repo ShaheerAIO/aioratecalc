@@ -147,6 +147,9 @@ function NewProspectFlow() {
   // The rep's note on this quote — required once a first charge is held past
   // the plan's own 45 days, and mirrored onto the HubSpot deal on save.
   const [quoteNote, setQuoteNote] = useState("");
+  // A personal note for the quote email itself (2026-12-11). Send-time only,
+  // never stored — a draft sent later gets its own from the dashboard.
+  const [personalNote, setPersonalNote] = useState("");
   const [channels, setChannels] = useState<string[]>([]);
   const [channelsApplied, setChannelsApplied] = useState<string[]>([]);
   const [quote, setQuote]       = useState<ConfiguredQuote | null>(null);
@@ -522,6 +525,7 @@ function NewProspectFlow() {
     try {
       const { linkUrl, quoteStatus, emailResult, smsResult, companySync } = await createProspectAction({
         mode,
+        personalNote: mode === "send" ? personalNote : null,
         business, ownerContact,
         // Standard rates send no volume or ticket at all, even one a late
         // HubSpot prefill wrote into the (hidden) record.
@@ -561,7 +565,7 @@ function NewProspectFlow() {
   const reset = () => {
     setQuoteRates(DEFAULT_QUOTE_RATES); setPricingModel("2-tier"); setStandardRates(false);
     setQuoteType(null); setPicks([]); setChannels([]); setChannelsApplied([]); setQuote(null);
-    setAdjustments({});
+    setAdjustments({}); setPersonalNote("");
     setLinkUrl(null); setOutcome(null); setConfirmMode(null); setEmailSent(false); setSmsSent(false); setCompanySynced(true); setCopied(false); setError(null);
     clearDeal();
     setBusiness(BLANK_BUSINESS); setOwnerContact(BLANK_OWNER); setProcessing(BLANK_PROCESSING);
@@ -881,6 +885,17 @@ function NewProspectFlow() {
           )}
         </div>
       )}
+      <label className={styles.field}>
+        <span className={styles.label}>Personal note to the merchant <em>(optional)</em></span>
+        <textarea
+          value={personalNote}
+          onChange={e => setPersonalNote(e.target.value)}
+          placeholder="Great speaking with you today. Here's the quote we talked through."
+          rows={3}
+          maxLength={1000}
+          className={styles.input}
+        />
+      </label>
       {error && <div className={styles.error}>{error}</div>}
       <button onClick={() => requestSave("send")} disabled={saving || hardBlocks.length > 0} className={`${styles.btnPrimary} ${styles.btnBlock}`}>
         {saving ? "Creating…" : hasQuote ? "Create Quote Link →" : "Create Link →"}

@@ -84,3 +84,16 @@ no `$` at all, so this was moot that time — check each new one rather than ass
 **Staff email for quote approval, 2026-11-02 (draft quotes + admin override approval).** One internal email, with the "Sent by EasyOB to AIO staff" footer, sent through the same Graph/Resend path. (The request to the admins was an email to every active admin until 2026-11-09; it is now a HubSpot ticket on the company, see `hubspot-billing.md`.)
 - `sendQuoteApprovedEmail`: to the owning rep when an admin approves (skipped if the rep approves-as-admin themself). Says the link is live again, or to open the draft and send it; the button "Open quote" links to `/rep?account=<id>`.
 The rep comes from `lib/staff.ts`. A failure is logged and never blocks the approval.
+
+## Quote email: rep's personal note + rep CC (2026-12-11)
+
+`sendLeadLinkEmail` takes `opts: { note?, ccRep? }`. **The note is per-send and never stored** (product
+owner's pick): the rep types it on `/rep/prospects/new` (send mode only), or in the dialog the
+dashboard opens before "Send to merchant" / "Resend quote link". That dialog only opens when the send
+actually emails someone (a contact email on file, and for a draft, no existing link). A resend never
+repeats an old note. The note renders as plain text, escaped, line breaks kept, capped at 1000 chars,
+under "A note from {rep}". **The CC is the owning rep's `resolveReplyToRep` address**, the same
+portal-verified one used for Reply-To. If no rep is verified, there's no CC. It goes on the primary
+send only (`deliverLeadLink`), so the "Also send to" copy doesn't CC them twice. When an admin sends,
+the CC still goes to the owning rep, not to the admin. Graph uses `ccRecipients`, Resend uses `cc`.
+Not live-verified yet.

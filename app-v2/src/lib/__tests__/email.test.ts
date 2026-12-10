@@ -115,6 +115,47 @@ describe("sendLeadLinkEmail — reply-to rep, not send-as (10/13)", () => {
   });
 });
 
+describe("sendLeadLinkEmail — personal note and rep CC (2026-12-11)", () => {
+  async function sentBody(): Promise<{ cc?: string[]; html: string }> {
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    return JSON.parse(init.body as string);
+  }
+  const rep = { email: "rita@aioapp.com", name: "Rita Rep" };
+
+  it("CCs the verified rep when asked", async () => {
+    const { sendLeadLinkEmail } = await import("@/lib/adapters/email");
+    await sendLeadLinkEmail("ana@tortapalace.com", "http://localhost:3000/lead/tok-1", "Torta Palace", rep, { ccRep: true });
+    expect((await sentBody()).cc).toEqual(["rita@aioapp.com"]);
+  });
+
+  it("does not CC without ccRep, or without a rep", async () => {
+    const { sendLeadLinkEmail } = await import("@/lib/adapters/email");
+    await sendLeadLinkEmail("ana@tortapalace.com", "http://localhost:3000/lead/tok-1", "Torta Palace", rep);
+    expect((await sentBody()).cc).toBeUndefined();
+    fetchMock.mockClear();
+    await sendLeadLinkEmail("ana@tortapalace.com", "http://localhost:3000/lead/tok-1", "Torta Palace", null, { ccRep: true });
+    expect((await sentBody()).cc).toBeUndefined();
+  });
+
+  it("renders the note escaped, with line breaks, under the rep's name", async () => {
+    const { sendLeadLinkEmail } = await import("@/lib/adapters/email");
+    await sendLeadLinkEmail(
+      "ana@tortapalace.com", "http://localhost:3000/lead/tok-1", "Torta Palace", rep,
+      { note: "Great chatting today.\nSee <you> soon!" }
+    );
+    const { html } = await sentBody();
+    expect(html).toContain("A note from Rita Rep");
+    expect(html).toContain("Great chatting today.<br>See &lt;you&gt; soon!");
+  });
+
+  it("renders no note block for a blank note", async () => {
+    const { sendLeadLinkEmail } = await import("@/lib/adapters/email");
+    await sendLeadLinkEmail("ana@tortapalace.com", "http://localhost:3000/lead/tok-1", "Torta Palace", rep, { note: "   " });
+    expect((await sentBody()).html).not.toContain("A note from");
+  });
+});
+
 describe("sendFoodbuyEnrollmentEmail (2026-10-26)", () => {
   const PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31]);
 

@@ -78,10 +78,19 @@ function mintLeadLink(now: Date) {
 // That went with publish-at-send on 2026-10-15: the quote is no longer built
 // until the merchant confirms their details, so there is no HubSpot document
 // to link to at the moment this email is written.
+//
+// `opts` (2026-12-11) — the rep's personal note and the CC — is passed only
+// when it carries something, for the same arity reason.
 function sendLeadLinkEmailWithOptionalRep(
   to: string, url: string, merchantName: string | undefined,
   rep: ReplyToRep | null | undefined,
+  opts?: { note?: string | null; ccRep?: boolean },
 ) {
+  const note = opts?.note?.trim();
+  const ccRep = !!(opts?.ccRep && rep);
+  if (note || ccRep) {
+    return sendLeadLinkEmail(to, url, merchantName, rep ?? null, { ...(note ? { note } : {}), ...(ccRep ? { ccRep } : {}) });
+  }
   if (rep) return sendLeadLinkEmail(to, url, merchantName, rep);
   return sendLeadLinkEmail(to, url, merchantName);
 }
@@ -103,14 +112,17 @@ async function deliverLeadLink(
    * every one sent before today.
    */
   rep?: ReplyToRep | null,
+  /** The rep's personal note for this send (2026-12-11). Typed at send time, never stored. */
+  note?: string | null,
 ): Promise<{ emailResult: SendMagicLinkResult; smsResult: SendSmsResult | null }> {
-  const emailResult = await sendLeadLinkEmailWithOptionalRep(email, url, merchantName, rep).catch(err => {
+  // The rep is CC'd on the primary send only, so a second address doesn't copy them twice.
+  const emailResult = await sendLeadLinkEmailWithOptionalRep(email, url, merchantName, rep, { note, ccRep: true }).catch(err => {
     console.error("lead link email failed", err);
     return { sent: false, devUrl: url };
   });
   const alt = altEmail?.trim();
   if (alt && alt.toLowerCase() !== email.trim().toLowerCase()) {
-    await sendLeadLinkEmailWithOptionalRep(alt, url, merchantName, rep)
+    await sendLeadLinkEmailWithOptionalRep(alt, url, merchantName, rep, { note })
       .catch(err => console.error("lead link email (second address) failed", err));
   }
   const smsResult = phone
@@ -738,6 +750,8 @@ async function sendProspectToMerchant(
      * billing contact by email instead of patching the picked record.
      */
     billingContactId?: string | null;
+    /** The rep's personal note for the quote email. Not stored. */
+    personalNote?: string | null;
   },
 ): Promise<SentToMerchant> {
   const { now } = opts;
@@ -798,6 +812,7 @@ async function sendProspectToMerchant(
       updated.ownerContact!.phone,
       updated.ownerContact!.altEmail,
       rep,
+      opts.personalNote,
     );
   }
   const companySync = await syncCompanyDetails(updated.tenantLink?.hubspotCompanyId, updated);
@@ -892,6 +907,8 @@ export async function createProspectAction(input: {
    * merchant" (`sendDraftAction`) does the rest later.
    */
   mode?: "send" | "draft";
+  /** Optional personal note from the rep, shown in the quote email (send mode only). Not stored. */
+  personalNote?: string | null;
 }): Promise<CreateProspectResult> {
   const effective = await getEffectiveRole();
   if (!effective) throw new Error("Not authenticated");
@@ -1085,6 +1102,7 @@ export async function createProspectAction(input: {
   // deal refusal there still saves nothing.
   const sent = await sendProspectToMerchant(scope, app, {
     now, actorUserId: effective.userId, billingContactId: input.billingContactId ?? null,
+    personalNote: input.personalNote,
   });
   return { id: sent.app.id, quoteStatus: null, overrides, ...sent };
 }
@@ -1440,7 +1458,9 @@ export async function issueCustomerQuoteLinkAction(
  * rep cannot reach someone else's row.
  */
 export async function resendLeadLinkAction(
-  applicationId: string
+  applicationId: string,
+  /** Optional personal note from the rep for this email (2026-12-11). Not stored. */
+  personalNote?: string | null,
 ): Promise<{
   app: MerchantApplication;
   linkUrl: string;
@@ -1480,6 +1500,7 @@ export async function resendLeadLinkAction(
     updated.ownerContact?.phone,
     updated.ownerContact?.altEmail,
     rep,
+    personalNote,
   );
   // The quote_sent case only — the same predicate persistLeadLink picks
   // quote_sent vs lead_link_sent by. A link with nothing on it moves nothing.
@@ -1527,7 +1548,11 @@ export type SendDraftResult = {
  * approval) is just made live again, without re-sending: the merchant already
  * has that URL, and a second email for an unchanged link is noise.
  */
-export async function sendDraftAction(applicationId: string): Promise<SendDraftResult> {
+export async function sendDraftAction(
+  applicationId: string,
+  /** Optional personal note from the rep for the quote email (2026-12-11). Not stored. */
+  personalNote?: string | null,
+): Promise<SendDraftResult> {
   const effective = await getEffectiveRole();
   if (!effective) throw new Error("Not authenticated");
   const scope = { userId: effective.userId, role: effective.role };
@@ -1573,7 +1598,7 @@ export async function sendDraftAction(applicationId: string): Promise<SendDraftR
       "This quote has nothing on it yet — pick the products or enter a monthly volume and average ticket before sending the link."
     );
   }
-  const sent = await sendProspectToMerchant(scope, { ...app, quoteApproval }, { now, actorUserId: effective.userId });
+  const sent = await sendProspectToMerchant(scope, { ...app, quoteApproval }, { now, actorUserId: effective.userId, personalNote });
   return { id: sent.app.id, quoteStatus: null, overrides, delivered: true, ...sent };
 }
 

@@ -322,8 +322,9 @@ describe("next-step buttons", () => {
     expect(await screen.findByText("Quote editor")).toBeTruthy();
   });
 
-  it("Resend quote link confirms, then calls the existing resend action", async () => {
-    listApplicationsAction.mockResolvedValue(everyStatus());
+  it("Resend quote link opens the note dialog, then calls the resend action with the note (2026-12-11)", async () => {
+    // Only a send that actually emails someone asks for a note.
+    listApplicationsAction.mockResolvedValue(everyStatus().map(a => a.id === "a-sent" ? { ...a, ownerContact: contact } : a));
     resendLeadLinkAction.mockResolvedValue({
       app: everyStatus()[3], linkUrl: "https://x/lead/tok", emailResult: { sent: false, devUrl: null }, smsResult: null,
     });
@@ -331,8 +332,11 @@ describe("next-step buttons", () => {
     await screen.findByText("Draft Diner");
     fireEvent.click(tabButton("Sent"));
     fireEvent.click(nextButton("Sent Sushi")!);
-    expect(window.confirm).toHaveBeenCalled();
-    await waitFor(() => expect(resendLeadLinkAction).toHaveBeenCalledWith("a-sent"));
+    const dialog = await screen.findByRole("dialog");
+    expect(resendLeadLinkAction).not.toHaveBeenCalled();
+    fireEvent.change(dialog.querySelector("textarea")!, { target: { value: "Talk soon!" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(resendLeadLinkAction).toHaveBeenCalledWith("a-sent", "Talk soon!"));
     expect(await screen.findByText("https://x/lead/tok")).toBeTruthy();
   });
 

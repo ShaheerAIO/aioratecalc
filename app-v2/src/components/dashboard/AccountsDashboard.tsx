@@ -174,6 +174,12 @@ function canEditQuote(a: MerchantApplication): boolean {
 
 type SendKind = "draft" | "quote_link" | "onboarding";
 
+/** Whether this quote send actually emails the merchant — only then is there a note to add. */
+function quoteSendEmails(a: MerchantApplication, kind: "draft" | "quote_link"): boolean {
+  if (!a.ownerContact?.email?.trim()) return false;
+  return kind === "quote_link" || !a.customerLinkToken;
+}
+
 /** The merged send button: its label, and exactly what goes out to whom. */
 function sendCopy(a: MerchantApplication, kind: SendKind): { label: string; caption: string } {
   const first = a.ownerContact?.firstName?.trim() || "";
@@ -301,6 +307,9 @@ export function AccountsDashboard({
   const [reps, setReps]         = useState<RepSummary[]>([]);
   const [selected, setSelected] = useState<MerchantApplication | null>(null);
   const [busyId, setBusyId]     = useState<string | null>(null);
+  // The send dialog for a quote email: the rep's optional personal note (2026-12-11).
+  const [noteSend, setNoteSend] = useState<{ app: MerchantApplication; kind: "draft" | "quote_link" } | null>(null);
+  const [noteText, setNoteText] = useState("");
   const [search, setSearch]     = useState("");
   // Reps land on what needs them; admins on everything (the admin view is an
   // oversight table, and a drill-down from a rep row should show all of theirs).
@@ -524,10 +533,10 @@ export function AccountsDashboard({
     setBusyId(null);
   };
 
-  const handleResendQuoteLink = async (app: MerchantApplication) => {
+  const handleResendQuoteLink = async (app: MerchantApplication, note?: string) => {
     setBusyId(app.id);
     try {
-      const { app: updated, linkUrl, emailResult, smsResult } = await resendLeadLinkAction(app.id);
+      const { app: updated, linkUrl, emailResult, smsResult } = await resendLeadLinkAction(app.id, note);
       updateOne(updated);
       setSentLink({
         appId: app.id,
@@ -559,10 +568,10 @@ export function AccountsDashboard({
     setApproving(false);
   };
 
-  const handleSendDraft = async (app: MerchantApplication) => {
+  const handleSendDraft = async (app: MerchantApplication, note?: string) => {
     setBusyId(app.id);
     try {
-      const res = await sendDraftAction(app.id);
+      const res = await sendDraftAction(app.id, note);
       updateOne(res.app);
       setQuoteNotice({
         appId: app.id,
@@ -637,6 +646,21 @@ export function AccountsDashboard({
   // One place every next-step button goes through, from a row or from the
   // account's own card. From a row the "what gets sent" line isn't on screen,
   // so it is shown in a confirm first.
+  // A quote send that emails the merchant opens the note dialog first (which
+  // is also its confirmation); one that emails nothing runs as it always did.
+  const startQuoteSend = (a: MerchantApplication, kind: "draft" | "quote_link") => {
+    if (quoteSendEmails(a, kind)) { setNoteText(""); setNoteSend({ app: a, kind }); return; }
+    void (kind === "draft" ? handleSendDraft(a) : handleResendQuoteLink(a));
+  };
+
+  const confirmNoteSend = () => {
+    if (!noteSend) return;
+    const { app, kind } = noteSend;
+    const note = noteText.trim() || undefined;
+    setNoteSend(null);
+    void (kind === "draft" ? handleSendDraft(app, note) : handleResendQuoteLink(app, note));
+  };
+
   const runAction = async (a: MerchantApplication, key: NextActionKey, fromRow: boolean) => {
     const confirmSend = (kind: SendKind) => {
       if (!fromRow) return true;
@@ -661,11 +685,13 @@ export function AccountsDashboard({
         return;
       }
       case "send_quote":
+        if (quoteSendEmails(a, "draft")) { openAccount(a); startQuoteSend(a, "draft"); return; }
         if (!confirmSend("draft")) return;
         openAccount(a);
         await handleSendDraft(a);
         return;
       case "resend_quote_link":
+        if (quoteSendEmails(a, "quote_link")) { openAccount(a); startQuoteSend(a, "quote_link"); return; }
         if (!confirmSend("quote_link")) return;
         openAccount(a);
         await handleResendQuoteLink(a);
@@ -866,8 +892,8 @@ export function AccountsDashboard({
       const { label, caption } = sendCopy(a, kind);
       return { label, caption, onClick: run };
     };
-    const draftSend = () => sendButton("draft", () => void handleSendDraft(a));
-    const quoteLinkSend = () => sendButton("quote_link", () => void handleResendQuoteLink(a));
+    const draftSend = () => sendButton("draft", () => startQuoteSend(a, "draft"));
+    const quoteLinkSend = () => sendButton("quote_link", () => startQuoteSend(a, "quote_link"));
     const onboardingSend = () => sendButton("onboarding", () => void handleSendLink(a));
 
     switch (s.status) {
@@ -1732,6 +1758,36 @@ export function AccountsDashboard({
           </div>
         </div>
       )}
+      {noteSend && (() => {
+        const { label, caption } = sendCopy(noteSend.app, noteSend.kind);
+        return (
+          <div
+            role="dialog" aria-modal="true" aria-label={label}
+            style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.45)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000, padding: 16 }}
+          >
+            <div className={styles.panel} style={{ maxWidth: 480, width: "100%", background: "var(--paper, #fff)" }}>
+              <p><b>{label} — {merchantName(noteSend.app)}</b></p>
+              <p>{caption} The account&rsquo;s rep is CC&rsquo;d.</p>
+              <label style={{ display: "block", margin: "12px 0" }}>
+                <span>Personal note <em>(optional)</em></span>
+                <textarea
+                  value={noteText}
+                  onChange={e => setNoteText(e.target.value)}
+                  placeholder="Great speaking with you today. Here's the quote we talked through."
+                  rows={4}
+                  maxLength={1000}
+                  autoFocus
+                  style={{ display: "block", width: "100%", marginTop: 6, font: "inherit", padding: 8, boxSizing: "border-box" }}
+                />
+              </label>
+              <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+                <button type="button" className={styles.btnGhost} onClick={() => setNoteSend(null)}>Cancel</button>
+                <button type="button" className={styles.btnPrimary} onClick={confirmNoteSend}>Send</button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }
