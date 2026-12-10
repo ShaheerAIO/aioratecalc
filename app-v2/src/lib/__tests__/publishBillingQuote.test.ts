@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, beforeAll, afterAll, afterEach } from "vitest";
 import { merchantApplications, users } from "@/lib/db/schema";
-import { ORDER_POINT_RULES } from "@/lib/quoting";
+import { MARKETING_PLATFORM_NO_KIOSK_DESCRIPTION, ORDER_POINT_RULES } from "@/lib/quoting";
 import { EMPTY_HUBSPOT_IDS } from "@/types/merchant";
 import type { CatalogProduct, HubspotIds, QuoteLine } from "@/types/merchant";
 
@@ -294,6 +294,22 @@ afterEach(() => {
 });
 
 describe("publishing the billing quote", () => {
+  it("drops the kiosk bullet from the Marketing Platform line when no kiosk is quoted", async () => {
+    const marketing: CatalogProduct = {
+      hubspotProductId: "332609247965",
+      name: "AIO Marketing Platform",
+      price: 399,
+      billingFrequency: "monthly",
+      productType: "",
+    };
+    row = baseRow({ quoteType: "marketing_only", quoteLines: [line(marketing)], orderPoints: null });
+    listProducts.mockResolvedValue([marketing]);
+    await send();
+    expect(createQuoteLineItems).toHaveBeenCalledWith([line(marketing)], {
+      "332609247965": MARKETING_PLATFORM_NO_KIOSK_DESCRIPTION,
+    });
+  });
+
   it("builds the whole graph and publishes it", async () => {
     await send();
 

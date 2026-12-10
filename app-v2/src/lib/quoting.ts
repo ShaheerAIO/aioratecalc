@@ -1096,6 +1096,47 @@ export function firstKioskProductId(quoteType: QuoteType, lines: QuoteLine[]): s
   return first?.hubspotProductId ?? null;
 }
 
+/** Every kiosk a quote can carry: the ordering kiosks and the marketing displays. */
+const ANY_KIOSK_PRODUCT_IDS: readonly string[] = [
+  ...KIOSK_PRODUCT_IDS,
+  MEGA_PRODUCT_ID,
+  MEGA_LOANER_PRODUCT_ID,
+  "332617109238", // Marketing Kit - Mega Kiosk (retired; drafts still save)
+  "332793212658", // Marketing Kit - 27" Kiosk (retired; drafts still save)
+];
+
+/**
+ * The AIO Marketing Platform's HubSpot catalog description WITHOUT its
+ * "In-Store Kiosk Display" bullet (2026-12-10: "remove the mention of the
+ * kiosk from the quote in hubspot if the customer does not select the kiosk
+ * line item"). Copied from the catalog on that date; everything else is
+ * verbatim. If the catalog text changes, update this too.
+ */
+export const MARKETING_PLATFORM_NO_KIOSK_DESCRIPTION = [
+  "",
+  "Marketing Package Provides:",
+  "- Social Media Management: 3 posts + 1 reel per week, published to the customer’s social accounts",
+  "- Image Content Creation",
+  "- Brand Book Development: Brand design or refresh for a cohesive look across social media, print, signage, and other marketing materials",
+  "- Review Management: Automated review responses and sentiment analysis for existing reviews",
+  "- Newsletter Management: Newsletter setup and ongoing management",
+  "",
+  "Optional Included Hardware:",
+  "3 x Menu Board Computers (TVs are not provided or installed by AIO)",
+].join("\n");
+
+/**
+ * The description the Marketing Platform line should carry on the HubSpot
+ * quote, or null to keep the catalog's own (which mentions the kiosk display).
+ * Null too when the quote has no Marketing Platform line.
+ */
+export function marketingPlatformDescription(lines: QuoteLine[]): string | null {
+  const marketingId = PLATFORM_PRODUCTS.marketing_only.hubspotProductId;
+  if (!lines.some(l => l.hubspotProductId === marketingId)) return null;
+  const hasKiosk = lines.some(l => l.qty > 0 && ANY_KIOSK_PRODUCT_IDS.includes(l.hubspotProductId));
+  return hasKiosk ? null : MARKETING_PLATFORM_NO_KIOSK_DESCRIPTION;
+}
+
 /**
  * Hold a package-covered line at 100% off.
  *

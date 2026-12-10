@@ -55,6 +55,8 @@ import { getMaxDiscountPercent, getQuoteLimits } from "@/lib/actions/pricing";
 import {
   DEFAULT_MAX_APPROVED_DELAY_DAYS,
   DEFAULT_MAX_DISCOUNT_PERCENT,
+  marketingPlatformDescription,
+  PLATFORM_PRODUCTS,
   PROCESSING_DISCLOSURE_PRODUCT,
   processesCardNotPresentOnly,
   processingDisclosureText,
@@ -296,17 +298,21 @@ function stepFailure(ids: HubspotIds, step: BillingStep, detail: string): string
  * value the rep was looking at.
  */
 function lineItemDescriptions(app: MerchantApplication): Record<string, string> {
-  if (!app.quoteRates) return {};
+  const out: Record<string, string> = {};
+  // The Marketing Platform's catalog description promises an in-store kiosk
+  // display; drop that bullet when the quote carries no kiosk.
+  const marketing = marketingPlatformDescription(app.quoteLines ?? []);
+  if (marketing) out[PLATFORM_PRODUCTS.marketing_only.hubspotProductId] = marketing;
+  if (!app.quoteRates) return out;
   const quoteType = quoteTypeOf(app.quoteType);
-  return {
-    // No adjustments passed: the row doesn't store them, and it doesn't need
-    // to here — by publish the online-ordering toggle has already become the
-    // disclosure line itself, which is what `quoteHasProcessing` reads.
-    [PROCESSING_DISCLOSURE_PRODUCT.hubspotProductId]: processingDisclosureText(
-      app.quoteRates,
-      processesCardNotPresentOnly(quoteType, app.quoteLines)
-    ),
-  };
+  // No adjustments passed: the row doesn't store them, and it doesn't need
+  // to here — by publish the online-ordering toggle has already become the
+  // disclosure line itself, which is what `quoteHasProcessing` reads.
+  out[PROCESSING_DISCLOSURE_PRODUCT.hubspotProductId] = processingDisclosureText(
+    app.quoteRates,
+    processesCardNotPresentOnly(quoteType, app.quoteLines)
+  );
+  return out;
 }
 
 export async function buildAndPublishBillingQuote(
