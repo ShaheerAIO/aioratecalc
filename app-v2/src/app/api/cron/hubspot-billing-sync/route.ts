@@ -13,6 +13,7 @@ import {
 import { planProcessingArrWrites } from "@/lib/billing/processingArr";
 import { applyDetectedAcceptance } from "@/lib/billing/acceptance";
 import { buildOneTimeInvoice, mergeInvoiceSnapshot } from "@/lib/billing/oneTimeInvoice";
+import { ensureDealOneTimeLines } from "@/lib/billing/dealOneTimeLines";
 import { rowToApp, type ApplicationRow as FullApplicationRow } from "@/lib/storage/applicationRow";
 import { rollUpSubscriptionStatus, type HubspotIds, type HubspotSubscriptionSnapshot } from "@/types/merchant";
 
@@ -81,12 +82,14 @@ export async function GET(req: NextRequest) {
     invoicesBuilt: 0,
     invoicesRefreshed: 0,
     arrWritten: 0,
+    dealLinesWritten: 0,
     unmatched: [] as string[],
     failed: [] as { applicationId: string; error: string }[],
   };
   if (byQuoteId.size === 0) {
     await syncOneTimeInvoices(summary);
     await syncProcessingArr(summary);
+    await syncDealOneTimeLines(summary);
     return NextResponse.json(summary, { status: summary.failed.length > 0 ? 500 : 200 });
   }
 
@@ -176,8 +179,42 @@ export async function GET(req: NextRequest) {
 
   await syncOneTimeInvoices(summary);
   await syncProcessingArr(summary);
+  await syncDealOneTimeLines(summary);
 
   return NextResponse.json(summary, { status: summary.failed.length > 0 ? 500 : 200 });
+}
+
+// The one-time lines onto the DEAL, for every published split-billed row that
+// hasn't recorded them (2026-12-08). Publish normally does it; this catches the
+// ones it failed on, and on its first run records the ids of every deal it
+// already worked on — adopting, never duplicating (lib/billing/dealOneTimeLines.ts).
+// A voided invoice is skipped: that hardware was never billed, so it doesn't
+// belong in the deal's Hardware Revenue.
+async function syncDealOneTimeLines(summary: { dealLinesWritten: number; failed: { applicationId: string; error: string }[] }): Promise<void> {
+  const rows: ApplicationRow[] = await db
+    .select()
+    .from(merchantApplications)
+    .where(and(
+      sql`${merchantApplications.hubspotIds}->>'publishedAt' IS NOT NULL`,
+      sql`${merchantApplications.hubspotIds}->>'splitBilling' = 'true'`,
+      sql`${merchantApplications.hubspotIds}->'dealLineItemIds' IS NULL`,
+      sql`${merchantApplications.hubspotDealId} IS NOT NULL`,
+      sql`COALESCE(${merchantApplications.hubspotInvoice}->>'status', '') <> 'voided'`,
+    ));
+  for (const row of rows) {
+    if (!row.hubspotIds) continue;
+    try {
+      const dealLineItemIds = await ensureDealOneTimeLines(rowToApp(row));
+      if (!dealLineItemIds) continue;
+      await db
+        .update(merchantApplications)
+        .set({ hubspotIds: { ...row.hubspotIds, dealLineItemIds }, updatedAt: new Date() })
+        .where(eq(merchantApplications.id, row.id));
+      summary.dealLinesWritten++;
+    } catch (err) {
+      summary.failed.push({ applicationId: row.id, error: `deal one-time lines: ${err instanceof Error ? err.message : String(err)}` });
+    }
+  }
 }
 
 // Payment Processing ARR on every published deal, every night (product owner,

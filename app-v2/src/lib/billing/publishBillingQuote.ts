@@ -605,13 +605,20 @@ export async function buildAndPublishBillingQuote(
     await attachQuoteSummaryToDeal(publishedApp);
     // The one-time lines onto the deal too, so its hardware rollups fill
     // (see createDealLineItems). Reached once per row — a re-run skips as
-    // already_published — so this never duplicates; a failure is logged only.
+    // already_published — so this never duplicates. The ids are recorded; a
+    // failure is persisted, and the nightly cron finishes the job
+    // (lib/billing/dealOneTimeLines.ts).
     const { invoiceLines } = splitQuoteLines(lines);
     if (invoiceLines.length > 0) {
       try {
-        await createDealLineItems(dealId, invoiceLines);
+        const dealLineItemIds = await createDealLineItems(dealId, invoiceLines);
+        ids = { ...ids, dealLineItemIds };
+        await persist(app.id, ids);
       } catch (err) {
-        console.error(`[billing] ${app.id}: one-time lines onto deal ${dealId} failed`, err instanceof Error ? err.message : err);
+        const message = err instanceof Error ? err.message : String(err);
+        console.error(`[billing] ${app.id}: one-time lines onto deal ${dealId} failed`, message);
+        ids = { ...ids, lastSyncError: `one-time lines onto deal ${dealId} failed: ${message}`, lastSyncErrorAt: new Date().toISOString() };
+        await persist(app.id, ids).catch(() => {});
       }
     }
 

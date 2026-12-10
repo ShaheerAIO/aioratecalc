@@ -754,6 +754,11 @@ export type HubspotIds = {
    *  every quote built before it — those carry their one-time lines on the
    *  quote itself and must never get an invoice as well. */
   splitBilling?: boolean;
+  /** The copies of the one-time (invoiced) lines EasyOB put on the DEAL, so
+   *  its Hardware Revenue rollups fill (see lib/billing/dealOneTimeLines.ts).
+   *  Absent = not done yet (or done before these were recorded); the nightly
+   *  billing cron fills it in, adopting copies already on the deal. */
+  dealLineItemIds?: string[];
 };
 
 // The starting value for the conditional-claim lock that guards quote creation

@@ -393,10 +393,19 @@ describe("publishing the billing quote", () => {
     expect(createDealLineItems).toHaveBeenCalledWith("deal-99", [line(POS)]);
   });
 
-  it("still reports the publish when copying the one-time lines onto the deal fails", async () => {
+  it("records the ids of the one-time lines it put on the deal", async () => {
+    createDealLineItems.mockResolvedValue(["deal-li-1"]);
+    await send();
+    expect(storedIds()!.dealLineItemIds).toEqual(["deal-li-1"]);
+  });
+
+  it("still reports the publish when copying the one-time lines onto the deal fails, and records why", async () => {
     createDealLineItems.mockRejectedValue(new Error("HubSpot 500"));
     const result = await send();
     expect(result.status).toBe("published");
+    const ids = storedIds()!;
+    expect(ids.dealLineItemIds).toBeUndefined();
+    expect(ids.lastSyncError).toBe("one-time lines onto deal deal-99 failed: HubSpot 500");
   });
 
   it("still reports the publish when the deal sync fails, and records why", async () => {

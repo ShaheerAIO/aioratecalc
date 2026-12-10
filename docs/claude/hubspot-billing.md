@@ -97,6 +97,16 @@ verbatim-`quoteLines` hazard, both constraints above.
   directly on the deal (association **20**, line item → deal). Once per row, fire-and-log. A product with no
   `hs_product_type` (Customer Facing Display, 2026-10-30) is invisible to the rollups — that is HubSpot data.
   Backfilled on the three split-billed deals published before the change.
+  **Made durable 2026-12-08:** the publish step failed silently on ~18 deals (fire-and-log, no retry, and
+  `createDealLineItems` deletes its partial creates on any error). Now the created ids are recorded in
+  `hubspotIds.dealLineItemIds` and a failure is persisted as `lastSyncError`. The nightly billing cron
+  (`syncDealOneTimeLines`) retries every published split-billed row without `dealLineItemIds` via
+  `ensureDealOneTimeLines` (`lib/billing/dealOneTimeLines.ts`): it first ADOPTS one-time line items already on the
+  deal with the same product (one for one), so it never doubles a line, and only creates the rest. Skips voided
+  invoices (hardware never billed) and deals deleted in HubSpot (`getDealById` → null; two test deals,
+  351474078451 and 364178849526, are re-checked nightly and skipped). Backfilled 2026-12-09 with
+  `scripts/backfill-deal-one-time-lines.ts` (dry run by default, `--apply` to write): 100 lines on 16 deals,
+  ids recorded on the ~30 that already had theirs. Voided-invoice deal 348605802217 left alone.
 - **Hardware commission (`rep_commission` / `rsm_commission`, deal, dollars) defaults to 60% / 10% of
   the MARGIN** for a one-time hardware line whose product has no rate on file (product owner,
   2026-10-30). `DEFAULT_HARDWARE_*_BPS` in `commission.ts`; "hardware" = productType not Software or

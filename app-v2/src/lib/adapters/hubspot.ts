@@ -2519,6 +2519,37 @@ export async function createDealLineItems(dealId: string, lines: QuoteLine[]): P
 // Verified live 2026-10-30 (v4 associations/line_items/deals/labels).
 const LINE_ITEM_TO_DEAL = 20;
 
+export type DealLineItem = { id: string; productId: string | null; recurring: boolean };
+
+/**
+ * Every line item on a deal, with just enough to tell whether a one-time
+ * invoice line is already there (see lib/billing/dealOneTimeLines.ts).
+ */
+export async function listDealLineItems(dealId: string): Promise<DealLineItem[]> {
+  const ids = (await batchAssociationIds("deals", "line_items", [dealId], billingHeaders)).get(dealId) ?? [];
+  const out: DealLineItem[] = [];
+  for (let i = 0; i < ids.length; i += 100) {
+    const res = await fetchWithRetry(`${BASE}/crm/v3/objects/line_items/batch/read`, {
+      method: "POST",
+      headers: billingHeaders(),
+      body: JSON.stringify({
+        properties: ["hs_product_id", "recurringbillingfrequency"],
+        inputs: ids.slice(i, i + 100).map(id => ({ id })),
+      }),
+    });
+    if (!res.ok) throw hubspotErr(`HubSpot deal ${dealId} line item read failed`, res.status, await res.text());
+    const data = await res.json() as { results?: Array<{ id: string; properties?: Record<string, string | null> }> };
+    for (const r of data.results ?? []) {
+      out.push({
+        id: r.id,
+        productId: r.properties?.hs_product_id || null,
+        recurring: Boolean(r.properties?.recurringbillingfrequency),
+      });
+    }
+  }
+  return out;
+}
+
 // Best-effort cleanup of line items we created and are about to forget about.
 // Never throws — it runs on a path that is already failing, and the original
 // error is the one worth reporting.

@@ -16,6 +16,7 @@ const buildOneTimeInvoiceSafely = vi.fn();
 const attachQuoteSummaryToDeal = vi.fn();
 const readDealsProcessingArr = vi.fn();
 const batchUpdateDeals = vi.fn();
+const ensureDealOneTimeLines = vi.fn();
 
 type Row = { id: string; hubspotIds: HubspotIds | null } & Record<string, unknown>;
 
@@ -77,6 +78,8 @@ vi.mock("@/lib/billing/oneTimeInvoice", async importOriginal => ({
   buildOneTimeInvoice, buildOneTimeInvoiceSafely,
 }));
 vi.mock("@/lib/adapters/email", () => ({ sendMagicLinkEmail }));
+// Planned and tested on its own (dealOneTimeLines.test.ts).
+vi.mock("@/lib/billing/dealOneTimeLines", () => ({ ensureDealOneTimeLines }));
 vi.mock("@/lib/billing/quoteSummaryAttachment", () => ({ attachQuoteSummaryToDeal }));
 
 const { GET } = await import("@/app/api/cron/hubspot-billing-sync/route");
@@ -138,6 +141,7 @@ beforeEach(() => {
   buildOneTimeInvoice.mockReset();
   buildOneTimeInvoiceSafely.mockReset();
   attachQuoteSummaryToDeal.mockReset();
+  ensureDealOneTimeLines.mockReset();
   readDealsProcessingArr.mockReset();
   batchUpdateDeals.mockReset();
   readDealsProcessingArr.mockResolvedValue(new Map());
@@ -194,7 +198,7 @@ describe("the billing cron's window", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       quotesChecked: 0, applicationsUpdated: 0, accepted: 0, subscriptionsMatched: 0,
-      invoicesBuilt: 0, invoicesRefreshed: 0, arrWritten: 0, unmatched: [], failed: [],
+      invoicesBuilt: 0, invoicesRefreshed: 0, arrWritten: 0, dealLinesWritten: 0, unmatched: [], failed: [],
     });
     expect(updates).toHaveLength(0);
   });
@@ -497,5 +501,26 @@ describe("the billing cron's one-time invoices", () => {
     });
     await get();
     expect(updates).toHaveLength(0);
+  });
+});
+
+describe("the billing cron's one-time lines on the deal", () => {
+  it("records the deal line items for a published row that hasn't got them", async () => {
+    listQuotesModifiedSince.mockResolvedValue([]);
+    selectRows = [{ id: "app-1", hubspotIds: { ...HUBSPOT_IDS, splitBilling: true }, hubspotDealId: "deal-1", hubspotInvoice: null }];
+    ensureDealOneTimeLines.mockResolvedValue(["deal-li-1", "deal-li-2"]);
+    const res = await get();
+    expect(ensureDealOneTimeLines).toHaveBeenCalledWith(expect.objectContaining({ id: "app-1", hubspotDealId: "deal-1" }));
+    expect((await res.json()).dealLinesWritten).toBe(1);
+    expect(updates.some(u => (u.hubspotIds as HubspotIds | undefined)?.dealLineItemIds?.length === 2)).toBe(true);
+  });
+
+  it("reports a failure without stopping the run", async () => {
+    listQuotesModifiedSince.mockResolvedValue([]);
+    selectRows = [{ id: "app-1", hubspotIds: { ...HUBSPOT_IDS, splitBilling: true }, hubspotDealId: "deal-1", hubspotInvoice: null }];
+    ensureDealOneTimeLines.mockRejectedValue(new Error("HubSpot 500"));
+    const res = await get();
+    expect(res.status).toBe(500);
+    expect((await res.json()).failed).toContainEqual({ applicationId: "app-1", error: "deal one-time lines: HubSpot 500" });
   });
 });
