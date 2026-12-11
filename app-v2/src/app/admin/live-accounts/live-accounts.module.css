@@ -43,6 +43,28 @@
   color: var(--ink-3);
 }
 
+.refreshForm {
+  margin-top: var(--space-sm);
+}
+
+.refresh {
+  font-family: var(--font-body);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-2);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-pill);
+  padding: var(--space-2xs) var(--space-md);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 150ms var(--ease-out), color 150ms var(--ease-out);
+}
+
+.refresh:hover:not(:disabled) { background: var(--rule); color: var(--ink); }
+.refresh:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.refresh:disabled { cursor: progress; opacity: 0.7; }
+
 .notice {
   background: var(--paper-2);
   border: 1px solid var(--rule);
@@ -193,4 +215,141 @@
   padding-left: var(--space-lg);
   font-size: 0.85rem;
   line-height: 1.8;
+}
+
+/* Manual tenant ↔ company link picker (2026-12-11). */
+.linkEditor { margin-top: var(--space-2xs); }
+
+.linkToggle {
+  font-family: var(--font-body);
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ink-3);
+  background: none;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-pill);
+  padding: 0 var(--space-sm);
+  cursor: pointer;
+}
+
+.linkToggle:hover { color: var(--ink-2); border-color: var(--ink-3); }
+.linkToggle:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.linkPanel {
+  margin-top: var(--space-2xs);
+  padding: var(--space-sm);
+  min-width: 16rem;
+  max-width: 28rem;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+}
+
+.options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+}
+
+.option {
+  font-family: var(--font-body);
+  font-size: 0.75rem;
+  padding: 2px var(--space-sm);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-pill);
+  background: var(--paper-2);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.option:hover:not(:disabled) { border-color: var(--accent); }
+
+.searchRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
+.searchInput {
+  flex: 1;
+  min-width: 0;
+  padding: 2px var(--space-sm);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 0.8rem;
+}
+
+.textButton {
+  align-self: flex-start;
+  font-family: var(--font-body);
+  font-size: 0.75rem;
+  font-weight: 600;
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+
+.textButton:hover:not(:disabled) { color: var(--ink-2); }
+
+/* Needs attention as a foldable drawer (2026-12-11). */
+.drawerSummary {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-xs);
+  cursor: pointer;
+  list-style: none;
+  margin-bottom: var(--space-2xs);
+}
+
+.drawerSummary::-webkit-details-marker { display: none; }
+
+.drawerSummary::before {
+  content: "▸";
+  color: var(--ink-3);
+  font-size: 0.9rem;
+  transition: transform 150ms var(--ease-out);
+}
+
+.drawer[open] > .drawerSummary::before { transform: rotate(90deg); }
+
+.drawerSummary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-sm); }
+
+.drawerSummary .sectionTitle { margin: 0; }
+
+/* Ordering / Marketing drawers with sub-drawers (2026-12-11). */
+.drawer {
+  background: var(--paper-2);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-lg);
+  padding: var(--space-md) var(--space-lg);
+}
+
+.drawerSummary { flex-wrap: wrap; margin-bottom: 0; }
+
+.drawerLine {
+  flex-basis: 100%;
+  padding-left: 1.4rem;
+  font-size: 0.8rem;
+  color: var(--ink-3);
+}
+
+.drawerBody { margin-top: var(--space-md); }
+
+.drawerBody .panel { background: var(--paper); box-shadow: none; }
+
+.notCounted {
+  margin: var(--space-lg) 0 var(--space-sm);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-3);
 }

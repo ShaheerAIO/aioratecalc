@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   TENANT_COMPANY_OVERRIDES,
+  addressesAgree,
   buildLiveAccounts,
+  namesDisagree,
+  subscriptionKinds,
   classifySubscription,
   extractTenantNumber,
   matchTenantById,
@@ -321,5 +324,209 @@ describe("suggested fixes", () => {
     const texts = Object.fromEntries(r.fixes.map(f => [f.companyId, f.text]));
     expect(texts.A).toBe("Set Tenant Id = 1924");
     expect(texts.B).toBe("Tenant Id is 4 (Stage) → should be 4");
+  });
+});
+
+describe("transacting without an active platform subscription (2026-12-11)", () => {
+  const r = buildLiveAccounts(input({
+    activity: [act("1", 10), act("2", 10), act("3", 10), act("4", 10), act("5", 10)],
+    companies: [
+      company("S", "Signed Co", { tenant_id: "1" }),
+      company("U", "Unpaid Co", { tenant_id: "2" }),
+      company("P", "Paused Co", { tenant_id: "3" }),
+      company("X", "Canceled Co", { tenant_id: "4" }),
+      company("B", "Both Co", { tenant_id: "5" }),
+    ],
+    subscriptions: [
+      { ...sub("S", "All-in-One Platform", "scheduled"), startDate: "2027-01-14", paymentMethod: "ACH - 1234" },
+      { ...sub("U", "All-in-One Platform", "unpaid"), paymentMethod: "ACH - 9", lastPaymentStatus: "processing" },
+      sub("P", "AIO Platform", "paused"),
+      sub("X", "AIO Platform", "canceled"),
+      sub("B", "AIO Platform", "unpaid"),
+      sub("B", "All-in-One Platform", "scheduled"),
+    ],
+  }));
+  const tenants = (b: keyof typeof r.buckets) => r.buckets[b].map(x => x.tenantIds[0]).sort();
+
+  it("scheduled → signed, billing starts later (wins over unpaid)", () => {
+    expect(tenants("signed_billing_pending")).toEqual(["1", "5"]);
+    expect(r.buckets.signed_billing_pending.find(x => x.tenantIds[0] === "1")!.subscriptions)
+      .toBe("All-in-One Platform (scheduled, starts 2027-01-14, monthly, ACH)");
+  });
+  it("unpaid or paused → payment issue", () => {
+    expect(tenants("payment_issue")).toEqual(["2", "3"]);
+    expect(r.buckets.payment_issue.find(x => x.tenantIds[0] === "2")!.subscriptions).toContain("last payment processing");
+  });
+  it("only canceled → not billed", () => {
+    expect(tenants("transacting_not_paying")).toEqual(["4"]);
+  });
+});
+
+describe("churned companies (Company Status, 2026-12-11)", () => {
+  const r = buildLiveAccounts(input({
+    activity: [act("1", 10), act("2", 10), act("3", 10)],
+    companies: [
+      company("L", "Lost Co", { tenant_id: "1", company_status: "Lost Merchant" }),
+      company("P", "Paying Lost Co", { tenant_id: "2", company_status: "Lost Merchant" }),
+      company("A", "Active Co", { tenant_id: "3", company_status: "Active Merchant" }),
+      company("O", "Lost Opp Co", { company_status: "Lost Opportunity" }),
+    ],
+    subscriptions: [
+      sub("L", "AIO Platform", "canceled"),
+      sub("P", "AIO Platform"),
+      sub("A", "AIO Platform"),
+      sub("O", "All-in-One Platform"),
+    ],
+  }));
+  const keys = (b: keyof typeof r.buckets) => r.buckets[b].map(x => x.key).sort();
+
+  it("moves Lost Merchant / Lost Opportunity out of every live and attention bucket, one row each", () => {
+    expect(keys("churned")).toEqual(["churned:1", "churned:O", "churned:P"]);
+    expect(keys("live_ordering")).toEqual(["live_ordering:A"]);
+    expect(r.buckets.transacting_not_paying).toHaveLength(0);
+    expect(r.buckets.paying_no_tenant).toHaveLength(0);
+  });
+  it("says when a churned company still transacts or pays", () => {
+    const paying = r.buckets.churned.find(x => x.companyId === "P")!;
+    expect(paying.notes).toEqual(expect.arrayContaining([
+      "HubSpot Company Status: Lost Merchant",
+      "Still ran card transactions in the last 30 days",
+      "Still has an active subscription",
+    ]));
+    expect(r.buckets.churned.find(x => x.companyId === "L")!.notes).not.toContain("Still has an active subscription");
+  });
+});
+
+describe("tenant id pointing at a differently named company (2026-12-11)", () => {
+  it("namesDisagree ignores spacing and accepts partial names", () => {
+    expect(namesDisagree(business("1944", "House of Bagels"), "Falafelland")).toBe(true);
+    expect(namesDisagree(business("2034", "Mom's Biriyani"), "MomsBiriyani")).toBe(false);
+    expect(namesDisagree(business("1", "Falafelland"), "Falafelland - SF")).toBe(false);
+    expect(namesDisagree(undefined, "Anything")).toBe(false);
+  });
+
+  it("addressesAgree: same street address means the same restaurant under another name", () => {
+    const b: AioBusiness = { id: "1929", businessName: "Brundavan", restaurants: [{ name: "Brundavan", address: "2798 EL CAMINO REAL, SANTA CLARA, CA - 95051, USA", city: null }] };
+    expect(addressesAgree(b, "2798 El Camino Real")).toBe(true);
+    expect(addressesAgree(b, "2799 El Camino Real")).toBe(false);
+    expect(addressesAgree(b, null)).toBe(false);
+    expect(addressesAgree(b, "Suite 4")).toBe(false);
+  });
+
+  const r = buildLiveAccounts(input({
+    activity: [act("44", 10), act("8", 10)],
+    companies: [company("F", "Falafelland", { tenant_id: "44" }), company("G", "Good Co", { tenant_id: "8" })],
+    subscriptions: [sub("F", "AIO Platform"), sub("G", "AIO Platform")],
+    aioBusinesses: [business("44", "House of Bagels", [{ name: "House of Bagels" }]), business("8", "Good Co")],
+  }));
+
+  it("flags it on the row and in the fixes, without undoing the match", () => {
+    const row = r.buckets.live_ordering.find(x => x.companyId === "F")!;
+    expect(row.notes.join(" ")).toContain('AIO calls tenant 44 "House of Bagels"');
+    expect(r.fixes.filter(f => f.source === "mismatch").map(f => [f.companyId, f.tenantId])).toEqual([["F", "44"]]);
+    expect(r.buckets.live_ordering.find(x => x.companyId === "G")!.notes).toEqual([]);
+  });
+});
+
+describe("customer count (2026-12-11)", () => {
+  const r = buildLiveAccounts(input({
+    activity: [act("1", 50), act("2", 20), act("9", 5)],
+    companies: [
+      company("FREE", "Free Month Co", { tenant_id: "1" }),        // live, billing delayed
+      company("NEW", "New Signing Co"),                            // signed, not live yet
+      company("BILLED", "Billed Co", { tenant_id: "2" }),
+      company("UNPAID", "Unpaid Co"),
+      company("PAUSED", "Paused Co"),
+      company("LOST", "Lost Co", { company_status: "Lost Merchant" }),
+      company("PAYROLL", "Payroll Co"),
+      company("MKT", "Marketing Co"),
+      company("GONE", "Canceled Co"),
+    ],
+    aioBusinesses: [business("9", "Unknown Bistro")],
+    subscriptions: [
+      { ...sub("FREE", "All-in-One Platform", "scheduled"), startDate: "2027-01-10" },
+      { ...sub("NEW", "All-in-One Platform", "scheduled"), startDate: "2027-01-20" },
+      sub("BILLED", "AIO Platform"),
+      sub("BILLED", "AIO Marketing Platform"),
+      sub("UNPAID", "AIO Platform", "unpaid"),
+      sub("PAUSED", "AIO Platform", "paused"),
+      sub("LOST", "AIO Platform"),
+      sub("PAYROLL", "Payroll - AIO Platform (Per Person)"),
+      sub("MKT", "AIO Marketing Platform", "scheduled"),
+      sub("GONE", "AIO Platform", "canceled"),
+    ],
+    meetingsByCompany: new Map([["MKT", [meeting("Marketing Discovery", "COMPLETED")]]]),
+  }));
+  const row = (key: string) => r.customers.find(c => c.key === `customer:${key}`);
+
+  it("counts live customers only, once each; not signed-but-not-live, paused, churned, payroll-only or canceled", () => {
+    expect(r.customers.map(c => c.key.replace("customer:", "")).sort())
+      .toEqual(["BILLED", "FREE", "MKT", "tenant:9"]);
+    expect(r.paused.map(c => c.companyId)).toEqual(["PAUSED"]);
+  });
+  it("a free month (scheduled) with transactions counts, billing starts later", () => {
+    expect(row("FREE")).toMatchObject({ billing: "billing_starts", billingStarts: "2027-01-10", products: ["ordering"] });
+  });
+  it("billed beats every other billing status", () => {
+    expect(row("BILLED")).toMatchObject({ billing: "billed", products: ["ordering", "marketing"] });
+  });
+  it("marketing counts once a marketing session is completed, billed or not", () => {
+    expect(row("MKT")).toMatchObject({ billing: "billing_starts", products: ["marketing"] });
+    expect(row("MKT")!.marketingSession).toContain("Marketing Discovery");
+    expect(row("BILLED")!.marketingSession).toBeNull(); // marketing subscription, no session
+  });
+  it("a transacting tenant with no company is its own not-billed customer", () => {
+    expect(row("tenant:9")).toMatchObject({ billing: "not_billed", aioBusinessName: "Unknown Bistro" });
+  });
+});
+
+describe("subscription kind from line items (2026-12-11)", () => {
+  const kinds = (name: string, lineItemNames?: string[]) => [...subscriptionKinds({ name, lineItemNames })].sort();
+  it("ignores the $0.50 placeholder line HubSpot names the subscription after", () => {
+    expect(kinds("Billing Migration Placeholder + 1 more", ["AIO Marketing Platform", "Billing Migration Placeholder"])).toEqual(["marketing"]);
+    expect(kinds("AIO Pre Auth + 2 more", ["AIO Marketing Platform", "AIO Pre Auth", "Website"])).toEqual(["marketing"]);
+  });
+  it("can sell both, and falls back to the name", () => {
+    expect(kinds("x", ["All-in-One Platform", "AIO Marketing Platform"])).toEqual(["marketing", "ordering"]);
+    expect(kinds("Billing Migration Placeholder", ["Billing Migration Placeholder"])).toEqual(["ordering"]);
+    expect(kinds("AIO Platform")).toEqual(["ordering"]);
+    expect(kinds("Payroll - AIO Platform (Per Person)", ["Payroll - AIO Platform (Per Person)"])).toEqual(["other"]);
+  });
+
+  it("a marketing-only company with a placeholder-named subscription is marketing, not ordering", () => {
+    const r = buildLiveAccounts(input({
+      companies: [company("C", "Centonove", { tenant_id: "1123" })],
+      subscriptions: [{ ...sub("C", "Billing Migration Placeholder + 1 more"), lineItemNames: ["AIO Marketing Platform", "Billing Migration Placeholder"] }],
+    }));
+    expect(r.buckets.paying_no_transactions).toHaveLength(0);
+    expect(r.buckets.marketing_no_discovery.map(x => x.companyId)).toEqual(["C"]);
+    expect(r.buckets.marketing_no_discovery[0].subscriptions).toBe("AIO Marketing Platform (active, monthly)");
+  });
+});
+
+describe("marketing means marketing-only (2026-12-11)", () => {
+  const r = buildLiveAccounts(input({
+    activity: [act("5", 100)],
+    companies: [company("BOTH", "Bundle Co", { tenant_id: "5" }), company("MO", "Marketing Only Co")],
+    subscriptions: [
+      { ...sub("BOTH", "AIO Platform + 1 more"), lineItemNames: ["AIO Platform (1 to 3 order points)", "AIO Marketing Platform"] },
+      sub("MO", "AIO Marketing Platform"),
+    ],
+    meetingsByCompany: new Map([
+      ["BOTH", [meeting("Marketing Catchup", "COMPLETED")]],
+      ["MO", [meeting("Marketing Catchup", "COMPLETED")]],
+    ]),
+  }));
+  const row = (id: string) => r.customers.find(c => c.companyId === id)!;
+
+  it("a transacting restaurant that also pays for marketing is ordering only, flagged as an add-on", () => {
+    expect(row("BOTH")).toMatchObject({ marketingSession: null, marketingAddOn: true });
+    expect(r.buckets.live_ordering.map(x => x.companyId)).toEqual(["BOTH"]);
+    expect(r.buckets.live_marketing.map(x => x.companyId)).toEqual(["MO"]);
+    expect(r.buckets.marketing_no_discovery).toHaveLength(0);
+  });
+  it("a marketing-only restaurant is marketing", () => {
+    expect(row("MO")).toMatchObject({ marketingAddOn: false });
+    expect(row("MO").marketingSession).toContain("Marketing Catchup");
   });
 });

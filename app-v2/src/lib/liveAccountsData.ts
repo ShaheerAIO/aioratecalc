@@ -1,7 +1,8 @@
 import "server-only";
+import { unstable_cache } from "next/cache";
 import { gte, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { merchantDailyActuals } from "@/lib/db/schema";
+import { liveAccountLinks, merchantDailyActuals } from "@/lib/db/schema";
 import { getEffectiveRole } from "@/lib/auth/getEffectiveRole";
 import {
   batchReadCompanies,
@@ -15,11 +16,13 @@ import {
 } from "@/lib/adapters/hubspot";
 import { listAioBusinesses } from "@/lib/adapters/aioDashboard";
 import {
+  COMPANY_STATUS_PROP,
+  CUSTOMER_SUB_STATUSES,
   MIGRATED_TENANT_PROP,
   TENANT_COMPANY_OVERRIDES,
   TENANT_ID_PROP,
   buildLiveAccounts,
-  classifySubscription,
+  subscriptionKinds,
   extractTenantNumber,
   isActiveSubscriptionStatus,
   tenantsNeedingNameSearch,
@@ -31,10 +34,16 @@ import {
 // Loader for the hidden /admin/live-accounts page. READ-ONLY against every
 // source: the Adyen actuals table, HubSpot and the AIO dashboard. One source
 // failing becomes a warning on the page, not an error page.
+//
+// A full load takes 8–11 s, almost all of it HubSpot, so the result is cached
+// for CACHE_SECONDS across all admins. The "Refresh now" button clears it.
+// The admin check stays outside the cache and runs on every request.
 
-const COMPANY_PROPS = ["name", "city", TENANT_ID_PROP, MIGRATED_TENANT_PROP];
+const COMPANY_PROPS = ["name", "city", "address", TENANT_ID_PROP, MIGRATED_TENANT_PROP, COMPANY_STATUS_PROP];
 const WINDOW_DAYS = 30;
 const SEARCH_CONCURRENCY = 3;
+const CACHE_SECONDS = 300;
+export const LIVE_ACCOUNTS_CACHE_TAG = "live-accounts";
 
 export type LiveAccountsPageData = {
   result: LiveAccountsResult;
@@ -43,6 +52,10 @@ export type LiveAccountsPageData = {
   since: string;           // first sale_date in the window (YYYY-MM-DD)
   until: string;           // today (YYYY-MM-DD)
   adyenDataThrough: string | null; // latest sale_date in the window
+  /** Admin-set tenant → company links (live_account_links), for the link picker. */
+  manualLinks: Record<string, string>;
+  /** Every tenant the picker can link a company to: AIO businesses plus any transacting tenant. */
+  tenantOptions: { id: string; label: string }[];
 };
 
 async function mapPool<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
@@ -89,7 +102,17 @@ export async function loadLiveAccounts(): Promise<LiveAccountsPageData> {
   // Defence in depth: admin/layout.tsx already redirects non-admins.
   const effective = await getEffectiveRole();
   if (!effective || effective.role !== "admin") throw new Error("Admin only");
+  return cachedFetchLiveAccounts();
+}
 
+// Must stay request-independent (no cookies, headers or session): its result
+// is shared by every admin.
+const cachedFetchLiveAccounts = unstable_cache(fetchLiveAccounts, ["live-accounts"], {
+  revalidate: CACHE_SECONDS,
+  tags: [LIVE_ACCOUNTS_CACHE_TAG],
+});
+
+async function fetchLiveAccounts(): Promise<LiveAccountsPageData> {
   const now = new Date();
   const until = now.toISOString().slice(0, 10);
   const since = new Date(now.getTime() - WINDOW_DAYS * 86_400_000).toISOString().slice(0, 10);
@@ -109,13 +132,18 @@ export async function loadLiveAccounts(): Promise<LiveAccountsPageData> {
     }
   }
 
-  const [activity, subscriptions, withTenantId, withMigratedId, aioRaw] = await Promise.all([
+  const [activity, subscriptions, withTenantId, withMigratedId, aioRaw, linkRows] = await Promise.all([
     attempt("Adyen activity (merchant_daily_actuals)", () => loadActivity(since), [] as TenantActivity[]),
     attempt("HubSpot subscriptions", listAllSubscriptions, [] as HubspotSubscriptionSummary[]),
     attempt("HubSpot companies with tenant_id", () => searchCompaniesWithProperty(TENANT_ID_PROP, COMPANY_PROPS), [] as HubspotCompanyRecord[]),
     attempt("HubSpot companies with migrated tenant id", () => searchCompaniesWithProperty(MIGRATED_TENANT_PROP, COMPANY_PROPS), [] as HubspotCompanyRecord[]),
     attempt("AIO dashboard business list (names only)", listAioBusinesses, [] as Awaited<ReturnType<typeof listAioBusinesses>>),
+    attempt("Manual links (live_account_links)", () => db.select().from(liveAccountLinks), [] as (typeof liveAccountLinks.$inferSelect)[]),
   ]);
+
+  // Admin-set links win over the shipped overrides and every automatic match.
+  const manualLinks = Object.fromEntries(linkRows.map(l => [l.tenantId, l.hubspotCompanyId]));
+  const overrides = { ...TENANT_COMPANY_OVERRIDES, ...manualLinks };
 
   const aioBusinesses: AioBusiness[] = aioRaw.map(b => ({ ...b, id: String(b.id) }));
 
@@ -124,7 +152,12 @@ export async function loadLiveAccounts(): Promise<LiveAccountsPageData> {
 
   // Paying companies and override targets the searches didn't already return.
   const activeSubs = subscriptions.filter(s => isActiveSubscriptionStatus(s.status));
-  const wanted = new Set([...activeSubs.flatMap(s => s.companyIds), ...Object.values(TENANT_COMPANY_OVERRIDES)]);
+  // Customer candidates too (signed, unpaid or paused product subscriptions),
+  // so their Company Status is known.
+  const customerSubs = subscriptions.filter(s =>
+    !subscriptionKinds(s).has("other") &&
+    [...CUSTOMER_SUB_STATUSES, "paused"].includes((s.status ?? "").trim().toLowerCase()));
+  const wanted = new Set([...activeSubs.flatMap(s => s.companyIds), ...customerSubs.flatMap(s => s.companyIds), ...Object.values(overrides)]);
   const missing = [...wanted].filter(id => !companies.has(id));
   const extra = await attempt("HubSpot company batch read", () => batchReadCompanies(missing, COMPANY_PROPS), [] as HubspotCompanyRecord[]);
   for (const c of extra) companies.set(c.id, c);
@@ -132,7 +165,7 @@ export async function loadLiveAccounts(): Promise<LiveAccountsPageData> {
 
   // Name searches, only for transacting tenants no override or tenant id claims.
   const businessById = new Map(aioBusinesses.map(b => [b.id, b]));
-  const unclaimed = tenantsNeedingNameSearch(activity, companyList).filter(t => businessById.has(t));
+  const unclaimed = tenantsNeedingNameSearch(activity, companyList, overrides).filter(t => businessById.has(t));
   let searchFailures = 0;
   let lastSearchError = "";
   const nameCandidates = new Map<string, HubspotCompanyRecord[]>();
@@ -153,7 +186,9 @@ export async function loadLiveAccounts(): Promise<LiveAccountsPageData> {
   if (searchFailures) warnings.push(`HubSpot name search failed ${searchFailures} time(s) — ${lastSearchError.slice(0, 300)}`);
 
   // Meetings, only for companies paying for marketing.
-  const marketingCompanyIds = [...new Set(activeSubs.filter(s => classifySubscription(s.name) === "marketing").flatMap(s => s.companyIds))];
+  // Meetings for every marketing customer, not only active ones: a scheduled
+  // (free month) marketing customer is live once its session is done.
+  const marketingCompanyIds = [...new Set(customerSubs.filter(s => subscriptionKinds(s).has("marketing")).flatMap(s => s.companyIds))];
   const meetingsByCompany = await attempt(
     "HubSpot meetings",
     () => listCompanyMeetings(marketingCompanyIds),
@@ -167,8 +202,15 @@ export async function loadLiveAccounts(): Promise<LiveAccountsPageData> {
     aioBusinesses,
     nameCandidates,
     meetingsByCompany,
+    overrides,
   });
 
+  const tenantLabels = new Map(aioBusinesses.map(b => [b.id, b.businessName]));
+  for (const a of activity) if (!tenantLabels.has(a.tenantId)) tenantLabels.set(a.tenantId, "(not in AIO business list)");
+  const tenantOptions = [...tenantLabels]
+    .map(([id, name]) => ({ id, label: `${name} · ${id}` }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+
   const adyenDataThrough = activity.reduce<string | null>((max, a) => (a.lastTxDate && (!max || a.lastTxDate > max) ? a.lastTxDate : max), null);
-  return { result, warnings, asOf: now.toISOString(), since, until, adyenDataThrough };
+  return { result, warnings, asOf: now.toISOString(), since, until, adyenDataThrough, manualLinks, tenantOptions };
 }

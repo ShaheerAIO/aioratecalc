@@ -430,6 +430,17 @@ export const checkCompanyLinks = pgTable("check_company_links", {
   linkedAt: timestamp("linked_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+// Live accounts (2026-12-11): an admin's manual AIO tenant → HubSpot company
+// link, set from /admin/live-accounts. EasyOB-only: nothing is written to
+// HubSpot. Wins over TENANT_COMPANY_OVERRIDES and every automatic match.
+export const liveAccountLinks = pgTable("live_account_links", {
+  tenantId: text("tenant_id").primaryKey(),
+  hubspotCompanyId: text("hubspot_company_id").notNull(),
+  hubspotCompanyName: text("hubspot_company_name").notNull(),
+  linkedBy: text("linked_by"),
+  linkedAt: timestamp("linked_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 // One row per company per billed month: the double-billing guard. Claimed
 // before the first HubSpot write and every id persisted as it is created, so a
 // rerun resumes instead of creating a second invoice. `invoicedAt` is set only

@@ -246,6 +246,13 @@
       "when": 1793000000000,
       "tag": "0034_handoff_survey",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1793001000000,
+      "tag": "0035_live_account_links",
+      "breakpoints": true
     }
   ]
 }

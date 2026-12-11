@@ -6,8 +6,12 @@
 //               days. Billing doesn't decide it (product owner, 2026-11-19:
 //               "if someone is transacting but not paying that still counts as
 //               live"): with an active (active|past_due) platform subscription
-//               it's `live_ordering`, without one `transacting_not_paying`
-//               ("Live – not billed"), and both count.
+//               it's `live_ordering`; without one it's split by what the
+//               company's platform subscriptions show (2026-12-11): a
+//               scheduled one → `signed_billing_pending` (signed, billing
+//               starts later), an unpaid or paused one → `payment_issue`,
+//               otherwise `transacting_not_paying` ("Live – not billed").
+//               All of them count.
 //   MARKETING — an active "AIO Marketing Platform…" subscription AND a
 //               completed post-sale marketing session on the company (see
 //               marketingDiscovery). "Discovery Meeting" is the SALES discovery
@@ -36,14 +40,52 @@ export function classifySubscription(name: string | null | undefined): Subscript
   return "other";
 }
 
+/** $0.50 placeholder lines that ride along on real subscriptions (2026-12-11):
+ *  HubSpot names a subscription after its first line item, so a marketing
+ *  subscription read "Billing Migration Placeholder + 1 more" or "AIO Pre Auth
+ *  + 2 more" and was taken for ordering (Centonove, Laughing Monk, Talk of
+ *  Broadway, Vons Chicken). */
+const PLACEHOLDER_LINE = /Billing Migration Placeholder|Pre Auth/i;
+
+/** What a subscription sells: ordering and/or marketing, else {"other"}. Read
+ *  from its line items, placeholder lines ignored; falls back to `hs_name`
+ *  when there are no line items or only placeholders. */
+export function subscriptionKinds(s: { name: string | null; lineItemNames?: string[] }): Set<SubscriptionKind> {
+  const real = (s.lineItemNames ?? []).filter(n => !PLACEHOLDER_LINE.test(n));
+  const kinds = new Set((real.length ? real : [s.name]).map(n => classifySubscription(n)).filter(k => k !== "other"));
+  return kinds.size ? kinds : new Set<SubscriptionKind>(["other"]);
+}
+
+const sells = (s: { name: string | null; lineItemNames?: string[] }, kind: SubscriptionKind) => subscriptionKinds(s).has(kind);
+
 export function isActiveSubscriptionStatus(status: string | null | undefined): boolean {
   const s = (status ?? "").trim().toLowerCase();
   return s === "active" || s === "past_due";
 }
 
+const statusOf = (s: { status: string | null }) => (s.status ?? "").trim().toLowerCase();
+
+/** "ACH - 1234" → "ACH"; any card brand → "card"; nothing on file → "no payment method". */
+export function paymentMethodKind(method: string | null | undefined): string {
+  const m = (method ?? "").trim();
+  if (!m) return "no payment method";
+  return /^ACH\b/i.test(m) ? "ACH" : "card";
+}
+
 // ── Tenant numbers ──────────────────────────────────────────────────────────
 
 export const TENANT_ID_PROP = "tenant_id";
+export const COMPANY_STATUS_PROP = "company_status";
+
+/** Churned per HubSpot's Company Status (2026-12-11, product owner: churned
+ *  restaurants were showing as live). Company Status, not the lifecycle stage
+ *  or a churn date: churn dates are set on many active companies (including
+ *  re-signed ones), and the lifecycle stage disagreed with Company Status on
+ *  a paying, transacting merchant. */
+export function isChurnedCompany(c: CompanyRecord | undefined): boolean {
+  const v = (c?.properties[COMPANY_STATUS_PROP] ?? "").trim().toLowerCase();
+  return v === "lost merchant" || v === "lost opportunity";
+}
 export const MIGRATED_TENANT_PROP = "migrated_00nfi00000bnezluan";
 
 /** "prod-1024" | "1024" → "1024". "4 (Stage)" is a staging tenant → null. */
@@ -103,6 +145,34 @@ export function nameSimilarity(a: string | null | undefined, b: string | null | 
 
 export const NAME_MATCH_THRESHOLD = 0.6;
 
+/** Below this, a tenant-id match whose AIO name looks nothing like the HubSpot
+ *  company is flagged (2026-12-11: Falafelland held House of Bagels' tenant). */
+export const ID_MISMATCH_THRESHOLD = 0.3;
+
+const normAddress = (a: string | null | undefined) =>
+  (a ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/** True when an AIO restaurant's address starts with the HubSpot company's
+ *  street address ("2798 el camino real santa clara…" vs "2798 El Camino Real"). */
+export function addressesAgree(business: AioBusiness | undefined, hubspotAddress: string | null | undefined): boolean {
+  const hs = normAddress(hubspotAddress);
+  if (!business || !/^\d+ \S+/.test(hs)) return false;
+  return business.restaurants.some(r => normAddress(r.address).startsWith(hs));
+}
+
+/** True when none of AIO's names for a tenant resembles the HubSpot company's
+ *  name. "MomsBiriyani" vs "Mom's Biriyani" agrees: spaces are ignored too. */
+export function namesDisagree(business: AioBusiness | undefined, hubspotName: string | null | undefined): boolean {
+  if (!business || !hubspotName) return false;
+  const squash = (n: string) => nameTokens(n).join("");
+  const hs = squash(hubspotName);
+  return [business.businessName, ...business.restaurants.map(r => r.name)].every(n => {
+    const a = squash(n);
+    if (a && hs && (a.includes(hs) || hs.includes(a))) return false;
+    return nameSimilarity(n, hubspotName) < ID_MISMATCH_THRESHOLD;
+  });
+}
+
 // ── Inputs ──────────────────────────────────────────────────────────────────
 
 /** A HubSpot company as read — the raw property bag. Only the two tenant
@@ -116,6 +186,10 @@ export type SubscriptionRecord = {
   frequency: string | null;
   lastPaymentDate: string | null;
   lastPaymentStatus: string | null;
+  paymentMethod?: string | null;
+  startDate?: string | null;
+  /** Names of the subscription's line items; decides ordering vs marketing (see subscriptionKinds). */
+  lineItemNames?: string[];
   companyIds: string[];
 };
 
@@ -277,19 +351,25 @@ export function describeMeeting(m: MeetingRecord): string {
 export type BucketId =
   | "live_ordering"
   | "live_marketing"
+  | "signed_billing_pending"
+  | "payment_issue"
   | "transacting_not_paying"
   | "paying_no_transactions"
   | "paying_no_tenant"
   | "marketing_no_discovery"
-  | "other_only";
+  | "other_only"
+  | "churned";
 
 export const BUCKETS: { id: BucketId; title: string; description: string }[] = [
   { id: "live_ordering", title: "Live – ordering, billed", description: "Adyen card transactions in the last 30 days and an active platform subscription." },
   { id: "live_marketing", title: "Live – marketing", description: "Active AIO Marketing Platform subscription and a completed marketing session (discovery, onboarding, brandbook, marketing meeting or catchup)." },
+  { id: "signed_billing_pending", title: "Live – signed, billing starts later", description: "Counts as live: a tenant ran card transactions and its company has a scheduled platform subscription whose billing hasn't started yet." },
+  { id: "payment_issue", title: "Live – payment issue", description: "Counts as live: a tenant ran card transactions, but its company's platform subscription is unpaid or paused (failed card or ACH payment, or ACH still processing)." },
   { id: "transacting_not_paying", title: "Live – not billed", description: "Counts as live: a tenant ran card transactions, but no company with an active platform subscription is confirmed for it (includes ambiguous and name-only matches)." },
   { id: "paying_no_transactions", title: "Paying, no transactions in 30 days", description: "Active platform subscription and a known tenant, but no card transactions in the window." },
   { id: "paying_no_tenant", title: "Paying, no tenant ID in HubSpot", description: "Active platform subscription, but neither the company nor an override names its AIO tenant." },
   { id: "marketing_no_discovery", title: "Marketing paid, discovery not done", description: "Active marketing subscription without a completed marketing session." },
+  { id: "churned", title: "Churned in HubSpot", description: "Company Status is Lost Merchant or Lost Opportunity. Never counted as live, whatever it transacts or pays." },
   { id: "other_only", title: "Other subscription only", description: "Only payroll, hardware payments or other non-platform subscriptions." },
 ];
 
@@ -297,6 +377,8 @@ export type MatchLabel = "override" | "tenant id" | "ambiguous" | "name match �
 
 export type AccountRow = {
   key: string;
+  /** "tenant": one transacting AIO tenant (pick its company). "company": a paying HubSpot company (pick its tenant). */
+  rowKind: "tenant" | "company";
   companyId: string | null;
   companyName: string | null;
   tenantIds: string[];
@@ -315,13 +397,62 @@ export type SuggestedFix = {
   companyId: string;
   companyName: string;
   tenantId: string;
-  source: "override" | "id" | "name";
+  source: "override" | "id" | "name" | "mismatch";
   text: string;
+};
+
+// ── Customers (2026-12-11, product owner) ───────────────────────────────────
+// One automatic customer count. "Customer", "live" and "billing" are separate
+// questions, so a live restaurant on a free first month (billing delayed, the
+// subscription `scheduled`) is a live customer.
+//
+// CUSTOMER: one per HubSpot company, not churned (Company Status not Lost
+//   Merchant / Lost Opportunity), that is LIVE: a confirmed AIO tenant ran card
+//   transactions in the window (ordering), or it has a marketing subscription
+//   (active, past_due, scheduled or unpaid) and a completed marketing session.
+//   A transacting tenant with no confirmed company is its own customer row.
+//   Marketing means marketing-only: a transacting restaurant is an ordering
+//   customer even if it pays for marketing too (flagged marketingAddOn).
+//   Signed but not live yet is NOT counted (product owner, 2026-12-11: "adds
+//   confusion"). Paused-only is NOT a customer (listed separately);
+//   canceled/expired and payroll/investor/hardware-only subscriptions don't count.
+// BILLING: billed (active/past_due) → billing starts <date> (scheduled) →
+//   payment issue (unpaid) → not billed.
+
+export const CUSTOMER_SUB_STATUSES = ["active", "past_due", "scheduled", "unpaid"];
+
+export type CustomerBilling = "billed" | "billing_starts" | "payment_issue" | "not_billed";
+
+export type CustomerRow = {
+  key: string;
+  companyId: string | null;
+  companyName: string | null;
+  tenantIds: string[];
+  aioBusinessName: string | null;
+  products: ("ordering" | "marketing")[];
+  billing: CustomerBilling;
+  /** Earliest start date of a scheduled subscription, when billing is "billing_starts". */
+  billingStarts: string | null;
+  /** The completed marketing session that makes marketing live, or null. Drives the "Live – marketing" count. */
+  marketingSession: string | null;
+  /** Billing of the marketing subscriptions alone (the Marketing drawer groups by it). */
+  marketingBilling: CustomerBilling;
+  marketingBillingStarts: string | null;
+  /** Transacting (so an ordering customer) and also signed for marketing. Not counted as marketing. */
+  marketingAddOn: boolean;
+  txCount: number;
+  volume: number;
+  lastTxDate: string | null;
+  subscriptions: string;
+  notes: string[];
 };
 
 export type LiveAccountsResult = {
   buckets: Record<BucketId, AccountRow[]>;
   fixes: SuggestedFix[];
+  customers: CustomerRow[];
+  /** Not churned, only paused ordering/marketing subscriptions, not transacting. Not counted. */
+  paused: CustomerRow[];
 };
 
 /** "Tenant Id is 2071 → should be 2033" / "Set Tenant Id = 1987". */
@@ -333,12 +464,30 @@ function summarizeSubscriptions(subs: SubscriptionRecord[]): string {
   if (subs.length === 0) return "—";
   return subs
     .map(s => {
-      const bits = [s.status, s.frequency, s.lastPaymentDate ? `last paid ${s.lastPaymentDate.slice(0, 10)}` : null]
+      const status = statusOf(s);
+      const bits = [
+        s.status,
+        status === "scheduled" && s.startDate ? `starts ${s.startDate.slice(0, 10)}` : null,
+        s.frequency,
+        s.paymentMethod !== undefined && status !== "canceled" ? paymentMethodKind(s.paymentMethod) : null,
+        s.lastPaymentDate ? `last paid ${s.lastPaymentDate.slice(0, 10)}` : null,
+        s.lastPaymentStatus && s.lastPaymentStatus !== "succeeded" ? `last payment ${s.lastPaymentStatus}` : null,
+      ]
         .filter(Boolean)
         .join(", ");
-      return `${s.name ?? "(unnamed)"}${bits ? ` (${bits})` : ""}`;
+      // The real products, not HubSpot's "<first line item> + N more".
+      const real = (s.lineItemNames ?? []).filter(n => !PLACEHOLDER_LINE.test(n));
+      const label = real.length ? real.join(" + ") : s.name ?? "(unnamed)";
+      return `${label}${bits ? ` (${bits})` : ""}`;
     })
     .join("; ");
+}
+
+function churnNotes(company: CompanyRecord, txCount: number, activeSub: boolean): string[] {
+  const notes = [`HubSpot Company Status: ${company.properties[COMPANY_STATUS_PROP]}`];
+  if (txCount > 0) notes.push("Still ran card transactions in the last 30 days");
+  if (activeSub) notes.push("Still has an active subscription");
+  return notes;
 }
 
 const MATCH_LABEL: Record<MatchKind, MatchLabel> = {
@@ -362,7 +511,14 @@ export function buildLiveAccounts(input: LiveAccountsInput): LiveAccountsResult 
     if (!isActiveSubscriptionStatus(s.status)) continue;
     for (const cid of new Set(s.companyIds)) subsByCompany.set(cid, [...(subsByCompany.get(cid) ?? []), s]);
   }
-  const kindsOf = (cid: string) => new Set((subsByCompany.get(cid) ?? []).map(s => classifySubscription(s.name)));
+  const kindsOf = (cid: string) => new Set((subsByCompany.get(cid) ?? []).flatMap(s => [...subscriptionKinds(s)]));
+  // Every platform subscription per company, any status: decides why a
+  // transacting tenant isn't billed.
+  const platformSubsByCompany = new Map<string, SubscriptionRecord[]>();
+  for (const s of input.subscriptions) {
+    if (!sells(s, "ordering")) continue;
+    for (const cid of new Set(s.companyIds)) platformSubsByCompany.set(cid, [...(platformSubsByCompany.get(cid) ?? []), s]);
+  }
 
   // Match every transacting tenant.
   const matches = new Map<string, TenantMatch>();
@@ -390,6 +546,22 @@ export function buildLiveAccounts(input: LiveAccountsInput): LiveAccountsResult 
 
   const buckets = Object.fromEntries(BUCKETS.map(b => [b.id, [] as AccountRow[]])) as Record<BucketId, AccountRow[]>;
   const fixes: SuggestedFix[] = [];
+
+  // A tenant-id match (not an override) whose AIO name doesn't resemble the
+  // company: probably the wrong Tenant Id on the company. Flagged, not undone.
+  const mismatches = new Map<string, { tenantId: string; companyId: string; text: string }>();
+  const mismatchNote = (tenantId: string, cid: string): string | null => {
+    if (matches.get(tenantId)?.kind !== "id") return null;
+    const b = businesses.get(tenantId);
+    const company = companies.get(cid);
+    if (!company || !namesDisagree(b, companyName(company))) return null;
+    // Same street address: a renamed or rebranded restaurant (Brundavan = Pista House), not a wrong id.
+    if (addressesAgree(b, company.properties.address)) return null;
+    const where = b!.restaurants[0]?.address ? ` (${b!.restaurants[0].address})` : "";
+    const text = `AIO calls tenant ${tenantId} "${b!.businessName}"${where}: check this company's Tenant Id`;
+    mismatches.set(`${cid}:${tenantId}`, { tenantId, companyId: cid, text });
+    return text;
+  };
 
   const sumActivity = (tenantIds: string[]) => {
     let txCount = 0, volume = 0, lastTxDate: string | null = null;
@@ -426,7 +598,12 @@ export function buildLiveAccounts(input: LiveAccountsInput): LiveAccountsResult 
     for (const [t, m] of matches) {
       if (m.kind === "name" && m.companyId === cid) notes.push(`Possible tenant ${t} (name match — suggested)`);
     }
+    for (const t of confirmed) {
+      const note = mismatchNote(t, cid);
+      if (note) notes.push(note);
+    }
     const base: Omit<AccountRow, "key" | "discovery"> = {
+      rowKind: "company",
       companyId: cid,
       companyName: company ? companyName(company) : `Company ${cid}`,
       tenantIds,
@@ -438,6 +615,11 @@ export function buildLiveAccounts(input: LiveAccountsInput): LiveAccountsResult 
       notes,
     };
 
+    if (isChurnedCompany(company)) {
+      notes.unshift(...churnNotes(company!, act.txCount, true));
+      buckets.churned.push({ ...base, key: `churned:${cid}`, discovery: null });
+      continue;
+    }
     if (kinds.has("ordering")) {
       const bucket: BucketId = transacting.length
         ? "live_ordering"
@@ -446,7 +628,9 @@ export function buildLiveAccounts(input: LiveAccountsInput): LiveAccountsResult 
           : "paying_no_tenant";
       buckets[bucket].push({ ...base, key: `${bucket}:${cid}`, discovery: null });
     }
-    if (kinds.has("marketing")) {
+    // A transacting restaurant is an ordering customer, even if it also pays
+    // for marketing (product owner, 2026-12-11), so it isn't a marketing row.
+    if (kinds.has("marketing") && transacting.length === 0) {
       const meetings = input.meetingsByCompany.get(cid) ?? [];
       const evidence = marketingDiscovery(meetings);
       const bucket: BucketId = evidence ? "live_marketing" : "marketing_no_discovery";
@@ -468,14 +652,30 @@ export function buildLiveAccounts(input: LiveAccountsInput): LiveAccountsResult 
     const confirmedCompany = (m.kind === "override" || m.kind === "id") ? m.companyId : null;
     if (confirmedCompany && kindsOf(confirmedCompany).has("ordering")) continue;
     const company = m.companyId ? companies.get(m.companyId) : undefined;
-    const notes: string[] = [];
-    if (confirmedCompany) {
+    // A churned company with an active subscription already has its row.
+    const churned = confirmedCompany !== null && isChurnedCompany(company);
+    if (churned && subsByCompany.has(confirmedCompany)) continue;
+    // Only a confirmed company decides the bucket; a name match only informs.
+    const platformSubs = m.companyId ? platformSubsByCompany.get(m.companyId) ?? [] : [];
+    const confirmedSubs = confirmedCompany ? platformSubs : [];
+    const bucket: BucketId = churned
+      ? "churned"
+      : confirmedSubs.some(s => statusOf(s) === "scheduled")
+      ? "signed_billing_pending"
+      : confirmedSubs.some(s => statusOf(s) === "unpaid" || statusOf(s) === "paused")
+        ? "payment_issue"
+        : "transacting_not_paying";
+    const notes: string[] = churned ? churnNotes(company!, a.txCount, false) : [];
+    if (confirmedCompany && bucket === "transacting_not_paying") {
       const kinds = [...kindsOf(confirmedCompany)];
       notes.push(kinds.length ? `Company has no active platform subscription (has: ${kinds.join(", ")})` : "Company has no active subscription");
     }
+    const mismatch = confirmedCompany ? mismatchNote(a.tenantId, confirmedCompany) : null;
+    if (mismatch) notes.push(mismatch);
     if (m.kind === "name") notes.push(`Name score ${m.score!.toFixed(2)}${m.cityMatch ? ", same city" : ""} — verify before using`);
-    buckets.transacting_not_paying.push({
-      key: `transacting_not_paying:${a.tenantId}`,
+    buckets[bucket].push({
+      key: `${bucket}:${a.tenantId}`,
+      rowKind: "tenant",
       companyId: m.companyId,
       companyName: m.companyId ? (company ? companyName(company) : `Company ${m.companyId}`) : null,
       tenantIds: [a.tenantId],
@@ -485,13 +685,16 @@ export function buildLiveAccounts(input: LiveAccountsInput): LiveAccountsResult 
       lastTxDate: a.lastTxDate,
       match: MATCH_LABEL[m.kind],
       candidates: m.candidates,
-      subscriptions: m.companyId ? summarizeSubscriptions(subsByCompany.get(m.companyId) ?? []) : "—",
+      subscriptions: m.companyId ? summarizeSubscriptions(platformSubs.length ? platformSubs : subsByCompany.get(m.companyId) ?? []) : "—",
       discovery: null,
       notes,
     });
   }
 
   // ── Suggested HubSpot fixes ──
+  for (const { tenantId, companyId, text } of mismatches.values()) {
+    fixes.push({ companyId, companyName: companyName(companies.get(companyId)!), tenantId, source: "mismatch", text });
+  }
   for (const [cid, tenantIds] of confirmedTenants) {
     const company = companies.get(cid);
     if (!company) continue;
@@ -515,5 +718,107 @@ export function buildLiveAccounts(input: LiveAccountsInput): LiveAccountsResult 
   }
 
   for (const rows of Object.values(buckets)) rows.sort((a, b) => b.volume - a.volume || (a.companyName ?? "").localeCompare(b.companyName ?? ""));
-  return { buckets, fixes };
+
+  // ── Customers ──
+  const customers: CustomerRow[] = [];
+  const paused: CustomerRow[] = [];
+  const productSubs = new Map<string, SubscriptionRecord[]>();
+  for (const s of input.subscriptions) {
+    if (!sells(s, "ordering") && !sells(s, "marketing")) continue;
+    for (const cid of new Set(s.companyIds)) productSubs.set(cid, [...(productSubs.get(cid) ?? []), s]);
+  }
+  const transactingByCompany = new Map<string, string[]>();
+  for (const [cid, tenantIds] of confirmedTenants) {
+    const t = tenantIds.filter(id => (activity.get(id)?.txCount ?? 0) > 0);
+    if (t.length) transactingByCompany.set(cid, t);
+  }
+  const customerCompanies = new Set([...productSubs.keys(), ...transactingByCompany.keys()]);
+  for (const cid of customerCompanies) {
+    const company = companies.get(cid);
+    if (isChurnedCompany(company)) continue;
+    const subs = productSubs.get(cid) ?? [];
+    const statuses = new Set(subs.map(statusOf));
+    const transacting = transactingByCompany.get(cid) ?? [];
+    const signed = CUSTOMER_SUB_STATUSES.some(x => statuses.has(x));
+    const current = subs.filter(s => statusOf(s) !== "canceled" && statusOf(s) !== "expired");
+    const products = new Set(current.flatMap(s => [...subscriptionKinds(s)].filter((k): k is "ordering" | "marketing" => k !== "other")));
+    if (transacting.length) products.add("ordering");
+    // The MARKETING subscription itself must be signed (not just any product subscription).
+    const marketingSigned = subs.some(x => sells(x, "marketing") && CUSTOMER_SUB_STATUSES.includes(statusOf(x)));
+    // Marketing counts marketing-only customers: a transacting restaurant is an
+    // ordering customer even if it also pays for marketing (product owner,
+    // 2026-12-11); it's flagged as marketingAddOn instead.
+    const session = marketingSigned && transacting.length === 0 ? marketingDiscovery(input.meetingsByCompany.get(cid) ?? []) : null;
+    const marketingLive = session !== null;
+    const marketingAddOn = marketingSigned && transacting.length > 0;
+    const live = transacting.length > 0 || marketingLive;
+    const isPaused = !live && !signed && statuses.has("paused");
+    if (!live && !isPaused) continue;
+    const billingOf = (list: SubscriptionRecord[]) => {
+      const st = new Set(list.map(statusOf));
+      const starts = list.filter(s => statusOf(s) === "scheduled").map(s => s.startDate?.slice(0, 10)).filter(Boolean).sort() as string[];
+      const b: CustomerBilling = st.has("active") || st.has("past_due")
+        ? "billed"
+        : st.has("scheduled") ? "billing_starts"
+          : st.has("unpaid") ? "payment_issue"
+            : "not_billed";
+      return { billing: b, starts: b === "billing_starts" ? starts[0] ?? null : null };
+    };
+    const overall = billingOf(current);
+    const mkt = billingOf(current.filter(s => sells(s, "marketing")));
+    const billing = overall.billing;
+    const tenantIds = [...new Set([...(confirmedTenants.get(cid) ?? [])])];
+    const row: CustomerRow = {
+      key: `customer:${cid}`,
+      companyId: cid,
+      companyName: company ? companyName(company) : `Company ${cid}`,
+      tenantIds,
+      aioBusinessName: businessNameFor(tenantIds),
+      products: (["ordering", "marketing"] as const).filter(p => products.has(p)),
+      billing,
+      billingStarts: overall.starts,
+      marketingSession: session ? describeMeeting(session) : null,
+      marketingBilling: mkt.billing,
+      marketingBillingStarts: mkt.starts,
+      marketingAddOn,
+      ...sumActivity(transacting),
+      subscriptions: summarizeSubscriptions(current),
+      notes: [],
+    };
+    (isPaused ? paused : customers).push(row);
+  }
+  // Transacting tenants no confirmed company claims: a customer on their own.
+  for (const a of input.activity) {
+    if (a.txCount <= 0) continue;
+    const m = matches.get(a.tenantId)!;
+    if ((m.kind === "override" || m.kind === "id") && m.companyId) continue;
+    const notes: string[] = [];
+    if (m.kind === "name" && m.companyId) notes.push(`Possibly ${companyName(companies.get(m.companyId)!)} (name match): link it so it isn't counted twice`);
+    if (m.kind === "ambiguous") notes.push(`Tenant ${a.tenantId} is on several companies: ${m.candidates.map(c => c.name).join(", ")}`);
+    customers.push({
+      key: `customer:tenant:${a.tenantId}`,
+      companyId: null,
+      companyName: null,
+      tenantIds: [a.tenantId],
+      aioBusinessName: businesses.get(a.tenantId)?.businessName ?? null,
+      products: ["ordering"],
+      billing: "not_billed",
+      billingStarts: null,
+      marketingSession: null,
+      marketingBilling: "not_billed",
+      marketingBillingStarts: null,
+      marketingAddOn: false,
+      txCount: a.txCount,
+      volume: a.volume,
+      lastTxDate: a.lastTxDate,
+      subscriptions: "—",
+      notes,
+    });
+  }
+  const byVolume = (a: CustomerRow, b: CustomerRow) =>
+    b.volume - a.volume || (a.companyName ?? a.aioBusinessName ?? "").localeCompare(b.companyName ?? b.aioBusinessName ?? "");
+  customers.sort(byVolume);
+  paused.sort(byVolume);
+
+  return { buckets, fixes, customers, paused };
 }

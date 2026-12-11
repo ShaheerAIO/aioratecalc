@@ -3344,18 +3344,27 @@ export type HubspotSubscriptionSummary = {
   frequency: string | null;
   lastPaymentDate: string | null;
   lastPaymentStatus: string | null;
+  paymentMethod: string | null;   // "ACH - 1234" | "VISA - 5498" | null (none on file)
+  startDate: string | null;       // hs_recurring_billing_start_date
+  lineItemNames: string[];        // what it actually sells (hs_name is only "<first item> + N more")
   companyIds: string[];
 };
 
-/** Every subscription in the portal (≈243 on 2026-11-19), with its companies. */
+/** Every subscription in the portal (≈298 on 2026-12-11), with its companies:
+ *  its own company links PLUS its deals' companies. Reps sometimes leave the
+ *  subscription on the deal only (8 on 2026-12-11), or on a different company
+ *  than the deal's (2: Oceanna's Deli Hayward's on Oceanna's Cafe Palo Alto,
+ *  Filo Dessert Orange's on Filo Anaheim); the deal's company is the real one,
+ *  and keeping the subscription's own link too loses nothing. */
 export async function listAllSubscriptions(): Promise<HubspotSubscriptionSummary[]> {
   const out: HubspotSubscriptionSummary[] = [];
+  const dealsBySub = new Map<string, string[]>();
   let after: string | undefined;
   do {
     const params = new URLSearchParams({
       limit: "100",
-      properties: "hs_status,hs_name,hs_recurring_billing_frequency,hs_last_payment_date,hs_last_payment_status",
-      associations: "companies",
+      properties: "hs_status,hs_name,hs_recurring_billing_frequency,hs_last_payment_date,hs_last_payment_status,hs_payment_method,hs_recurring_billing_start_date",
+      associations: "companies,deals",
       ...(after ? { after } : {}),
     });
     const res = await fetchWithRetry(`${BASE}/crm/v3/objects/subscriptions?${params}`, { headers: billingHeaders() });
@@ -3373,11 +3382,50 @@ export async function listAllSubscriptions(): Promise<HubspotSubscriptionSummary
         frequency: clean(p.hs_recurring_billing_frequency),
         lastPaymentDate: clean(p.hs_last_payment_date),
         lastPaymentStatus: clean(p.hs_last_payment_status),
+        paymentMethod: clean(p.hs_payment_method),
+        startDate: clean(p.hs_recurring_billing_start_date),
+        lineItemNames: [],
         companyIds: dedupeCompanyIds(r.associations?.companies?.results),
       });
+      dealsBySub.set(String(r.id), dedupeCompanyIds(r.associations?.deals?.results));
     }
     after = data.paging?.next?.after;
   } while (after);
+
+  const dealIds = [...new Set([...dealsBySub.values()].flat())];
+  const companiesByDeal = new Map<string, string[]>();
+  for (let i = 0; i < dealIds.length; i += 100) {
+    const chunk = await batchAssociationIds("deals", "companies", dealIds.slice(i, i + 100), () => billingHeaders());
+    for (const [k, v] of chunk) companiesByDeal.set(k, v);
+  }
+  for (const s of out) {
+    const deals = dealsBySub.get(s.id);
+    if (deals) s.companyIds = [...new Set([...s.companyIds, ...deals.flatMap(d => companiesByDeal.get(d) ?? [])])];
+  }
+
+  // Line item names (2026-12-11): a marketing subscription can be named after a
+  // $0.50 placeholder line ("Billing Migration Placeholder + 1 more").
+  const lineIdsBySub = new Map<string, string[]>();
+  for (let i = 0; i < out.length; i += 100) {
+    const chunk = await batchAssociationIds("subscriptions", "line_items", out.slice(i, i + 100).map(s => s.id), () => billingHeaders());
+    for (const [k, v] of chunk) lineIdsBySub.set(k, v);
+  }
+  const lineIds = [...new Set([...lineIdsBySub.values()].flat())];
+  const lineName = new Map<string, string>();
+  for (let i = 0; i < lineIds.length; i += 100) {
+    const res = await fetchWithRetry(`${BASE}/crm/v3/objects/line_items/batch/read`, {
+      method: "POST",
+      headers: billingHeaders(),
+      body: JSON.stringify({ properties: ["name"], inputs: lineIds.slice(i, i + 100).map(id => ({ id })) }),
+    });
+    if (!res.ok) throw hubspotErr("HubSpot line item batch read failed", res.status, await res.text());
+    const data = await res.json() as { results?: HubspotObject[] };
+    for (const r of data.results ?? []) {
+      const name = clean(r.properties?.name);
+      if (name) lineName.set(String(r.id), name);
+    }
+  }
+  for (const s of out) s.lineItemNames = (lineIdsBySub.get(s.id) ?? []).map(id => lineName.get(id)).filter((n): n is string => !!n);
   return out;
 }
 
