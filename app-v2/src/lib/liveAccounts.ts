@@ -323,18 +323,38 @@ const activityIs = (m: MeetingRecord, type: string) => (m.activityType ?? "").tr
 // all 26 marketing subscribers): the post-sale work is logged as untyped
 // "AIO Marketing Onboarding", "Brandbook Review" or "Marketing Meeting"
 // meetings, then recurring "Marketing Catchup" calls, which only start after
-// discovery. Any of these, COMPLETED, counts. A generic "Onboarding Call" and
-// the pre-sale "Discovery Meeting" do not; nor does a "Declined: …" calendar copy.
-const MARKETING_SESSION_TYPES = ["Marketing Discovery", "Marketing Catchup"];
-const MARKETING_SESSION_TITLE = /marketing (discovery|onboarding|meeting|catch ?up)|brand ?book/i;
+// discovery. Widened 2026-12-11 after the product owner found missed calls:
+// - the "Marketing OB Call" type and any completed meeting with "marketing" in
+//   the title ("Marketing OB Call with …", "… X Marketing Expert", "… X AIO
+//   Marketing"), except the pre-sale "Marketing Suite" pitch;
+// - a "Discovery Meeting"-typed meeting counts only with a post-sale title
+//   ("Marketing OB Call with Roast & Toast Cafe"); the sales discovery
+//   ("… AIO Marketing Discovery Meeting") still doesn't;
+// - recurring calendar catchups never get an outcome, so a past "Marketing
+//   Catchup" with no outcome counts (Centonove's weekly LGCRC catchups).
+// A generic "Onboarding Call" and "Declined: …" calendar copies never count.
+const MARKETING_SESSION_TYPES = ["Marketing Discovery", "Marketing Catchup", "Marketing OB Call"];
+const POST_SALE_TITLE = /marketing (ob\b|onboarding|meeting|catch ?up|expert)|brand ?book/i;
+const MARKETING_TITLE = /marketing|brand ?book/i;
+const PRE_SALE_TITLE = /marketing suite/i;
+const CATCHUP = /marketing catch ?up/i;
 
-/** The completed marketing session that makes a marketing account live, if any (the latest). */
-export function marketingDiscovery(meetings: MeetingRecord[]): MeetingRecord | null {
-  return latest(meetings.filter(m =>
-    isCompleted(m) &&
-    !/^declined:/i.test((m.title ?? "").trim()) &&
-    (MARKETING_SESSION_TYPES.some(t => activityIs(m, t)) || (!activityIs(m, "Discovery Meeting") && MARKETING_SESSION_TITLE.test(m.title ?? ""))),
-  ));
+function isMarketingSession(m: MeetingRecord, now: Date): boolean {
+  const title = (m.title ?? "").trim();
+  if (/^declined:/i.test(title) || PRE_SALE_TITLE.test(title)) return false;
+  if (!isCompleted(m)) {
+    // Recurring catchups: no outcome is ever set. Only past ones count.
+    const past = !!m.startTime && new Date(m.startTime) <= now;
+    return !(m.outcome ?? "").trim() && past && (activityIs(m, "Marketing Catchup") || CATCHUP.test(title));
+  }
+  if (MARKETING_SESSION_TYPES.some(t => activityIs(m, t))) return true;
+  if (activityIs(m, "Discovery Meeting")) return POST_SALE_TITLE.test(title);
+  return MARKETING_TITLE.test(title);
+}
+
+/** The marketing session that makes a marketing account live, if any (the latest). */
+export function marketingDiscovery(meetings: MeetingRecord[], now: Date = new Date()): MeetingRecord | null {
+  return latest(meetings.filter(m => isMarketingSession(m, now)));
 }
 
 function latest(ms: MeetingRecord[]): MeetingRecord | null {

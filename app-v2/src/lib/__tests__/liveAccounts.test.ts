@@ -211,6 +211,23 @@ describe("marketing discovery", () => {
     expect(live("", "COMPLETED", "Declined: AIO Marketing Onboarding | Entre Comales")).toBe(false);
   });
 
+  it("counts the missed calls found 2026-12-11", () => {
+    expect(live("Marketing OB Call", "COMPLETED", "Vons Chicken + TOB | AIO Marketing Onboarding")).toBe(true);
+    expect(live("Discovery Meeting", "COMPLETED", "Marketing OB Call with Roast & Toast Cafe")).toBe(true);
+    expect(live("", "COMPLETED", "Sam's Pita and Kabab Discovery Call X Marketing Expert")).toBe(true);
+    expect(live("", "COMPLETED", "Sammy G's Pizzeria X AIO Marketing")).toBe(true);
+    expect(live("Marketing OB Call", "NO_SHOW", "Marketing OB Call with Roast & Toast Cafe")).toBe(false);
+  });
+
+  it("counts a past recurring catchup with no outcome, not a future one", () => {
+    const now = new Date("2026-12-11T00:00:00Z");
+    const catchup = (startTime: string) => ({ ...meeting("", "", "LGCRC Marketing Catchup"), outcome: null, startTime });
+    expect(marketingDiscovery([catchup("2026-12-08T17:00:00Z")], now)).not.toBeNull();
+    expect(marketingDiscovery([catchup("2026-12-22T17:00:00Z")], now)).toBeNull();
+    expect(marketingDiscovery([{ ...catchup("2026-12-08T17:00:00Z"), outcome: "SCHEDULED" }], now)).toBeNull();
+    expect(marketingDiscovery([{ ...meeting("", "", "AIO | Marketing Suite Meeting | Telua"), outcome: null }], now)).toBeNull();
+  });
+
   it("returns the latest qualifying session", () => {
     const m = marketingDiscovery([
       { ...meeting("Marketing Catchup", "COMPLETED", "first"), startTime: "2026-10-01T00:00:00Z" },

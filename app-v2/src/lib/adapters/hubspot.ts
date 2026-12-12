@@ -3497,10 +3497,27 @@ export type HubspotMeetingSummary = {
 /** Meetings on each company, keyed by company id. */
 export async function listCompanyMeetings(companyIds: string[]): Promise<Map<string, HubspotMeetingSummary[]>> {
   const out = new Map<string, HubspotMeetingSummary[]>();
+  const assoc = async (from: string, to: string, ids: string[]) => {
+    const all = new Map<string, string[]>();
+    for (let i = 0; i < ids.length; i += 100) {
+      for (const [k, v] of await batchAssociationIds(from, to, ids.slice(i, i + 100), () => headers())) all.set(k, v);
+    }
+    return all;
+  };
+  // Meetings on the company, and on its deals and contacts (2026-12-11): reps
+  // often log a marketing call on the deal or contact only.
+  const direct = await assoc("companies", "meetings", companyIds);
+  const dealsBy = await assoc("companies", "deals", companyIds);
+  const contactsBy = await assoc("companies", "contacts", companyIds);
+  const byDeal = await assoc("deals", "meetings", [...new Set([...dealsBy.values()].flat())]);
+  const byContact = await assoc("contacts", "meetings", [...new Set([...contactsBy.values()].flat())]);
   const meetingIdsByCompany = new Map<string, string[]>();
-  for (let i = 0; i < companyIds.length; i += 100) {
-    const part = await batchAssociationIds("companies", "meetings", companyIds.slice(i, i + 100), () => headers());
-    for (const [cid, ids] of part) meetingIdsByCompany.set(cid, ids);
+  for (const cid of companyIds) {
+    meetingIdsByCompany.set(cid, [...new Set([
+      ...(direct.get(cid) ?? []),
+      ...(dealsBy.get(cid) ?? []).flatMap(d => byDeal.get(d) ?? []),
+      ...(contactsBy.get(cid) ?? []).flatMap(c => byContact.get(c) ?? []),
+    ])]);
   }
   const meetingIds = [...new Set([...meetingIdsByCompany.values()].flat())];
   const meetings = new Map<string, HubspotMeetingSummary>();

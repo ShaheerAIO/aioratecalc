@@ -80,6 +80,20 @@ free first month (billing delayed, subscription `scheduled`), so billing can't d
   listed as `result.paused`. Canceled/expired and payroll/investor/hardware-only subscriptions don't count.
 - **Billing**: billed (active/past_due) → billing starts <earliest scheduled start> → payment issue
   (unpaid) → not billed.
+- **Marketing sessions widened (2026-12-11, product owner: "they have had the marketing calls done").**
+  Of 10 "Paid, no marketing session yet" restaurants, 6 had their call logged where the rule didn't
+  look. Now: (1) `listCompanyMeetings` reads meetings on the company **and its deals and contacts**
+  (Vons/Talk of Broadway's onboarding and Laughing Monk's were on deal/contact only); caveat: a contact
+  who owns several restaurants carries all their meetings. (2) `marketingDiscovery` counts the
+  "Marketing OB Call" type and any completed meeting with "marketing"/"brandbook" in the title, except
+  "Marketing Suite" (the pre-sale pitch) and "Declined: …"; a "Discovery Meeting"-typed one only with a
+  post-sale title (`marketing ob|onboarding|meeting|catchup|expert`), so the sales "… Marketing
+  Discovery Meeting" still doesn't count. (3) A past "Marketing Catchup" with no outcome counts:
+  recurring calendar catchups never get one (Centonove's weekly LGCRC catchups). Result: Marketing
+  35 → 43 (the 6 + Boba Tea Time and The Flaming Forktail, both with a Dec 9 "Discovery Call X
+  Marketing Expert" and billing starting in January), Customers 122 → 130. Still no session: Gurung
+  Kitchen (catchup only Scheduled), Smoke 54 BBQ (only the Marketing Suite pitch), Nutrition 360,
+  Pacific Catch Palo Alto.
 - **Marketing means marketing-only (2026-12-11, product owner: "these shouldnt count as marketing if
   they run volume").** Reading line items exposed 7 subscriptions bundling the ordering platform with a
   paid marketing add-on; 4 of those restaurants (Creative Ideas Cafe, Oceanna's Deli - Hayward, Shiro's
