@@ -12,7 +12,7 @@
 // The configurator and the merchant form are stubbed: this is about the
 // page's own gate and what it sends, not about quote derivation.
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, cleanup, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import type { BusinessInfo } from "@/types/merchant";
 
@@ -24,6 +24,10 @@ const { createProspectAction, openProspectFromDealAction, getSuggestedRatesActio
 
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams("hubspotDealId=deal-1") }));
 vi.mock("@/lib/actions/prospects", () => ({ createProspectAction, openProspectFromDealAction }));
+// The handoff survey popup after a send renders for real; its actions import the DB.
+vi.mock("@/lib/actions/handoffSurvey", () => ({
+  saveHandoffSurveyAction: vi.fn(), postHandoffSurveyAction: vi.fn(), uploadHandoffPhotoAction: vi.fn(),
+}));
 vi.mock("@/lib/actions/pricing", () => ({
   getMyRoleAction: () => Promise.resolve("rep"),
   getPricingPreviewAction: () => Promise.resolve({
@@ -110,6 +114,7 @@ beforeEach(() => {
     contacts: [], selectedContactId: null, prefill: null,
   });
   createProspectAction.mockResolvedValue({
+    app: { id: "app-1", ownerUserId: "rep-1", quoteLines: [], quoteType: null, handoffSurvey: null, business: { dba: "Torta Palace" } },
     linkUrl: "https://easyob.test/lead/abc", quoteStatus: null,
     emailResult: { sent: true }, smsResult: null, companySync: { synced: true },
   });
@@ -163,7 +168,12 @@ describe("New Prospect — Standard rates toggle", () => {
     expect(sent.processing.monthlyVolume).toBe("");
     expect(sent.processing.avgTicket).toBe("");
     expect(sent.quoteRates).toEqual(STANDARD);
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Needs admin approval" })).toBeNull();
+    // A first send pops the handoff survey over the success screen.
+    const prompt = await screen.findByRole("dialog", { name: "Sales handoff survey" });
+    fireEvent.click(within(prompt).getByRole("button", { name: "Fill in later" }));
+    expect(screen.queryByRole("dialog", { name: "Sales handoff survey" })).toBeNull();
+    expect(screen.getByText("Prospect Created")).toBeTruthy();
   });
 
   it("OFF clears the standard rate back to the unpriced start and shows the empty boxes again", async () => {

@@ -60,10 +60,12 @@ const newPerson = (): HandoffPerson => ({
 type Props = {
   app: MerchantApplication;
   onUpdated: (app: MerchantApplication) => void;
+  /** Start with the form expanded (the post-send popup). */
+  defaultOpen?: boolean;
 };
 
-export default function HandoffSurveyPanel({ app, onUpdated }: Props) {
-  const [open, setOpen] = useState(false);
+export default function HandoffSurveyPanel({ app, onUpdated, defaultOpen = false }: Props) {
+  const [open, setOpen] = useState(defaultOpen);
   const [survey, setSurvey] = useState<HandoffSurvey>(app.handoffSurvey ?? emptyHandoffSurvey());
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState<null | "save" | "post" | "upload">(null);

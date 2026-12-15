@@ -37,6 +37,7 @@ import {
 import { QUOTE_TYPES, quoteTotals, quoteTypeOf } from "@/lib/quoting";
 import { BillingPanel, BillingDetails } from "./BillingPanel";
 import HandoffSurveyPanel from "./HandoffSurveyPanel";
+import HandoffSurveyPrompt, { shouldPromptHandoffSurvey } from "./HandoffSurveyPrompt";
 import { Field, Section } from "./DetailSection";
 import { locationAddress, type MerchantApplication } from "@/types/merchant";
 import type { TenantCompany } from "@/lib/adapters/hubspot";
@@ -309,6 +310,10 @@ export function AccountsDashboard({
   const [busyId, setBusyId]     = useState<string | null>(null);
   // The send dialog for a quote email: the rep's optional personal note (2026-12-11).
   const [noteSend, setNoteSend] = useState<{ app: MerchantApplication; kind: "draft" | "quote_link" } | null>(null);
+  // The handoff survey popup after a quote's first send. `surveyRound` remounts
+  // the inline panel when the popup closes, so it never holds a stale copy.
+  const [surveyPrompt, setSurveyPrompt] = useState<MerchantApplication | null>(null);
+  const [surveyRound, setSurveyRound] = useState(0);
   const [noteText, setNoteText] = useState("");
   const [search, setSearch]     = useState("");
   // Reps land on what needs them; admins on everything (the admin view is an
@@ -573,6 +578,7 @@ export function AccountsDashboard({
     try {
       const res = await sendDraftAction(app.id, note);
       updateOne(res.app);
+      if (shouldPromptHandoffSurvey(res.app)) setSurveyPrompt(res.app);
       setQuoteNotice({
         appId: app.id,
         text: res.delivered ? "Sent to the merchant." : "The merchant's link is live again.",
@@ -1397,8 +1403,8 @@ export function AccountsDashboard({
                   is being built and after it is sent; same owner-or-admin
                   gate as the quote editor (the actions enforce it too).
                   Keyed so switching accounts never carries a draft across. */}
-              {(isAdmin || selected.ownerUserId === userId) && (
-                <HandoffSurveyPanel key={selected.id} app={selected} onUpdated={updateOne} />
+              {(isAdmin || selected.ownerUserId === userId) && surveyPrompt?.id !== selected.id && (
+                <HandoffSurveyPanel key={`${selected.id}-${surveyRound}`} app={selected} onUpdated={updateOne} />
               )}
 
               {/* Before the quote is accepted every module is "not
@@ -1788,6 +1794,14 @@ export function AccountsDashboard({
           </div>
         );
       })()}
+
+      {surveyPrompt && (
+        <HandoffSurveyPrompt
+          app={surveyPrompt}
+          onUpdated={a => { setSurveyPrompt(a); updateOne(a); }}
+          onClose={() => { setSurveyPrompt(null); setSurveyRound(r => r + 1); }}
+        />
+      )}
     </div>
   );
 }

@@ -8,6 +8,8 @@ import ProductConfigurator, {
   type ProductPick,
 } from "@/components/quoting/ProductConfigurator";
 import MerchantDetailsForm from "@/components/rep/MerchantDetailsForm";
+import HandoffSurveyPrompt, { shouldPromptHandoffSurvey } from "@/components/dashboard/HandoffSurveyPrompt";
+import type { MerchantApplication } from "@/types/merchant";
 import RateFields from "@/components/rep/RateFields";
 import RateSuggestion from "@/components/rep/RateSuggestion";
 import { DecimalMoneyField, MoneyField } from "@/components/rep/NumberField";
@@ -120,6 +122,8 @@ function NewProspectFlow() {
     | "monthlyProcessingRevenue" | "processingArr" | "belowMonthlyRevenueFloor"
   > | null>(null);
   const [linkUrl, setLinkUrl]           = useState<string | null>(null);
+  // The account just sent, while the handoff survey popup is up over the success screen.
+  const [surveyApp, setSurveyApp]       = useState<MerchantApplication | null>(null);
   // Set once a save lands. `status` null = sent to the merchant as before.
   const [outcome, setOutcome] = useState<{ status: "draft" | "pending_approval" | "approved" | null } | null>(null);
   // AIO's policy card-not-present rate, reported by RateFields; any other CNP needs approval.
@@ -523,7 +527,7 @@ function NewProspectFlow() {
     setSaving(true);
     setError(null);
     try {
-      const { linkUrl, quoteStatus, emailResult, smsResult, companySync } = await createProspectAction({
+      const { app, linkUrl, quoteStatus, emailResult, smsResult, companySync } = await createProspectAction({
         mode,
         personalNote: mode === "send" ? personalNote : null,
         business, ownerContact,
@@ -552,6 +556,7 @@ function NewProspectFlow() {
         deal: { mode: "existing", dealId: deal!.id },
       });
       setLinkUrl(linkUrl);
+      if (linkUrl && shouldPromptHandoffSurvey(app)) setSurveyApp(app);
       setOutcome({ status: quoteStatus });
       setEmailSent(emailResult?.sent ?? false);
       setSmsSent(smsResult?.sent ?? false);
@@ -566,7 +571,7 @@ function NewProspectFlow() {
     setQuoteRates(DEFAULT_QUOTE_RATES); setPricingModel("2-tier"); setStandardRates(false);
     setQuoteType(null); setPicks([]); setChannels([]); setChannelsApplied([]); setQuote(null);
     setAdjustments({}); setPersonalNote("");
-    setLinkUrl(null); setOutcome(null); setConfirmMode(null); setEmailSent(false); setSmsSent(false); setCompanySynced(true); setCopied(false); setError(null);
+    setLinkUrl(null); setSurveyApp(null); setOutcome(null); setConfirmMode(null); setEmailSent(false); setSmsSent(false); setCompanySynced(true); setCopied(false); setError(null);
     clearDeal();
     setBusiness(BLANK_BUSINESS); setOwnerContact(BLANK_OWNER); setProcessing(BLANK_PROCESSING);
     setBillingContactId(null); setBillingContact(BLANK_OWNER); setBillingContactLoaded(null);
@@ -656,6 +661,9 @@ function NewProspectFlow() {
         <button onClick={reset} className={styles.btnGhost}>
           Create Another
         </button>
+        {surveyApp && (
+          <HandoffSurveyPrompt app={surveyApp} onUpdated={setSurveyApp} onClose={() => setSurveyApp(null)} />
+        )}
       </div>
     );
   }

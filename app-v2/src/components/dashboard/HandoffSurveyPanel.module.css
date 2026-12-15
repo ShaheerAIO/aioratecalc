@@ -138,3 +138,37 @@ textarea.input { resize: vertical; }
 }
 
 .missing ul { margin: var(--space-2xs) 0 0; padding-left: var(--space-md); }
+
+/* The popup that opens the survey right after a quote's first send. */
+.promptBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: var(--space-lg) var(--space-md);
+  overflow-y: auto;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.promptCard {
+  width: 100%;
+  max-width: 720px;
+  padding: var(--space-lg);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--paper, #fff);
+  text-align: left;
+}
+
+.promptHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-md);
+}
+
+.promptTitle {
+  margin: 0;
+  font-size: 1.125rem;
+}

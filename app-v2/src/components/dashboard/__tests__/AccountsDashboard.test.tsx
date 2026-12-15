@@ -338,6 +338,35 @@ describe("next-step buttons", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
     await waitFor(() => expect(resendLeadLinkAction).toHaveBeenCalledWith("a-sent", "Talk soon!"));
     expect(await screen.findByText("https://x/lead/tok")).toBeTruthy();
+    // A resend never pops the handoff survey; only a first send does.
+    expect(screen.queryByRole("dialog", { name: "Sales handoff survey" })).toBeNull();
+  });
+
+  it("pops the handoff survey after a quote's first send, and Fill in later closes it", async () => {
+    listApplicationsAction.mockResolvedValue(everyStatus());
+    const sent = { ...everyStatus().find(a => a.id === "a-ready")!, quoteStatus: null };
+    sendDraftAction.mockResolvedValue({ app: sent, delivered: true });
+    render(<AccountsDashboard role="rep" userId={REP_ID} />);
+    await screen.findByText("Draft Diner");
+    fireEvent.click(nextButton("Ready Ramen")!);
+    await waitFor(() => expect(sendDraftAction).toHaveBeenCalledWith("a-ready", undefined));
+    const prompt = await screen.findByRole("dialog", { name: "Sales handoff survey" });
+    fireEvent.click(within(prompt).getByRole("button", { name: "Fill in later" }));
+    expect(screen.queryByRole("dialog", { name: "Sales handoff survey" })).toBeNull();
+  });
+
+  it("does not pop the survey when it is already posted to HubSpot", async () => {
+    listApplicationsAction.mockResolvedValue(everyStatus());
+    const sent = {
+      ...everyStatus().find(a => a.id === "a-ready")!, quoteStatus: null,
+      handoffSurvey: { hubspot: { noteId: "n1", dealId: "deal-1", postedAt: "2026-12-01T00:00:00Z", postedByUserId: REP_ID } },
+    } as unknown as MerchantApplication;
+    sendDraftAction.mockResolvedValue({ app: sent, delivered: true });
+    render(<AccountsDashboard role="rep" userId={REP_ID} />);
+    await screen.findByText("Draft Diner");
+    fireEvent.click(nextButton("Ready Ramen")!);
+    await screen.findByText("Sent to the merchant.");
+    expect(screen.queryByRole("dialog", { name: "Sales handoff survey" })).toBeNull();
   });
 
   it("does nothing when the send confirm is cancelled", async () => {

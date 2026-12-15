@@ -11,6 +11,14 @@ Nothing here reads or moves a deal stage, and an incomplete survey blocks nothin
   detail panel of `AccountsDashboard` (`/rep` and the admin view), shown to the owning rep or any
   admin (the same gate as "Edit Quote"). Available at every stage: while the quote is a draft, after
   it is sent, after acceptance. Keyed by application id, so a draft never carries across accounts.
+- **Popup after the first send** (product owner, 2026-12-15: the survey should pop up for the rep
+  once the quote is sent): `components/dashboard/HandoffSurveyPrompt.tsx` wraps the same panel,
+  expanded, in a modal with "Fill in later". It opens after `createProspectAction` sends (the
+  `/rep/prospects/new` success screen) and after "Send to merchant" on a draft (`sendDraftAction`
+  in `AccountsDashboard`). **Never on a resend**, never on a save-as-draft or a quote held for
+  approval, and not when the survey is already posted (`shouldPromptHandoffSurvey`). Client-only:
+  both actions already return the saved application. On the dashboard the inline panel is hidden
+  while the popup is up and remounted when it closes, so it never holds a stale copy to save over.
 - **Actions:** `lib/actions/handoffSurvey.ts`: `saveHandoffSurveyAction`, `uploadHandoffPhotoAction`,
   `postHandoffSurveyAction`. Each resolves the caller with `getEffectiveRole` (role from the users
   row, never the browser) and loads through `postgresStorage.getApplication`, which returns null to a
