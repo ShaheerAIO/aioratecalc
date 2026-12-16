@@ -365,7 +365,25 @@ export const FIRST_KIOSK_RSM_BPS = 500; // 5%
 export const DEFAULT_HARDWARE_REP_BPS = 6000; // 60%
 export const DEFAULT_HARDWARE_RSM_BPS = 1000; // 10%
 
-export function lineHardwareCommission(line: QuoteLine): LineHardwareCommission {
+/** The four rates above, as one argument — so a what-if report can pass others. */
+export type HardwareCommissionRates = {
+  defaultRepBps: number;
+  defaultRsmBps: number;
+  firstKioskRepBps: number;
+  firstKioskRsmBps: number;
+};
+
+export const DEFAULT_HARDWARE_COMMISSION_RATES: HardwareCommissionRates = {
+  defaultRepBps: DEFAULT_HARDWARE_REP_BPS,
+  defaultRsmBps: DEFAULT_HARDWARE_RSM_BPS,
+  firstKioskRepBps: FIRST_KIOSK_REP_BPS,
+  firstKioskRsmBps: FIRST_KIOSK_RSM_BPS,
+};
+
+export function lineHardwareCommission(
+  line: QuoteLine,
+  rates: HardwareCommissionRates = DEFAULT_HARDWARE_COMMISSION_RATES,
+): LineHardwareCommission {
   const none = (status: LineCommissionStatus): LineHardwareCommission => ({
     hubspotProductId: line.hubspotProductId,
     name: line.name,
@@ -388,8 +406,8 @@ export function lineHardwareCommission(line: QuoteLine): LineHardwareCommission 
   const firstKiosk = line.firstKiosk === true;
   const unrated = (line.repCommissionBps ?? null) === null && (line.rsmCommissionBps ?? null) === null;
   const hardware = !NON_HARDWARE_PRODUCT_TYPES.includes((line.productType || "").trim());
-  const repBps = unrated && hardware ? DEFAULT_HARDWARE_REP_BPS : line.repCommissionBps ?? null;
-  const rsmBps = unrated && hardware ? DEFAULT_HARDWARE_RSM_BPS : line.rsmCommissionBps ?? null;
+  const repBps = unrated && hardware ? rates.defaultRepBps : line.repCommissionBps ?? null;
+  const rsmBps = unrated && hardware ? rates.defaultRsmBps : line.rsmCommissionBps ?? null;
   if (!firstKiosk && repBps === null && rsmBps === null) return none("no_rate");
 
   const marginTotal = lineNetAmount(line) - cost * line.qty;
@@ -407,8 +425,8 @@ export function lineHardwareCommission(line: QuoteLine): LineHardwareCommission 
     return {
       hubspotProductId: line.hubspotProductId,
       name: line.name,
-      rep: at(unit, FIRST_KIOSK_REP_BPS, 0)! + (at(rest, repBps, floor) ?? 0),
-      rsm: at(unit, FIRST_KIOSK_RSM_BPS, 0)! + (at(rest, rsmBps, floor) ?? 0),
+      rep: at(unit, rates.firstKioskRepBps, 0)! + (at(rest, repBps, floor) ?? 0),
+      rsm: at(unit, rates.firstKioskRsmBps, 0)! + (at(rest, rsmBps, floor) ?? 0),
       status: "computed",
     };
   }

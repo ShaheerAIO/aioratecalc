@@ -38,6 +38,8 @@ import { QUOTE_TYPES, quoteTotals, quoteTypeOf } from "@/lib/quoting";
 import { BillingPanel, BillingDetails } from "./BillingPanel";
 import HandoffSurveyPanel from "./HandoffSurveyPanel";
 import HandoffSurveyPrompt, { shouldPromptHandoffSurvey } from "./HandoffSurveyPrompt";
+import ObCallPanel from "./ObCallPanel";
+import { OB_CALL_ADMIN_ONLY } from "@/lib/obCall";
 import { Field, Section } from "./DetailSection";
 import { locationAddress, type MerchantApplication } from "@/types/merchant";
 import type { TenantCompany } from "@/lib/adapters/hubspot";
@@ -1405,6 +1407,11 @@ export function AccountsDashboard({
                   Keyed so switching accounts never carries a draft across. */}
               {(isAdmin || selected.ownerUserId === userId) && surveyPrompt?.id !== selected.id && (
                 <HandoffSurveyPanel key={`${selected.id}-${surveyRound}`} app={selected} onUpdated={updateOne} />
+              )}
+
+              {/* The onboarding call with the deal's AiO Buddy. Admin-only for now. */}
+              {(isAdmin || (!OB_CALL_ADMIN_ONLY && selected.ownerUserId === userId)) && (
+                <ObCallPanel key={`ob-${selected.id}`} app={selected} onUpdated={updateOne} />
               )}
 
               {/* Before the quote is accepted every module is "not

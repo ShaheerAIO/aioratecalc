@@ -139,6 +139,10 @@ export type OnboardingModulesOpts = {
 // one at tenant create, startPayrollOnboardingAction creates another).
 export const SHOW_PAYROLL_MODULE: boolean = false;
 
+// The onboarding-call row: hidden while the booker is admin-only
+// (OB_CALL_ADMIN_ONLY in obCall.ts; not imported, to keep this file's imports narrow).
+export const SHOW_OB_CALL_MODULE: boolean = false;
+
 export function getOnboardingModules(
   app: MerchantApplication,
   opts?: OnboardingModulesOpts,
@@ -154,6 +158,7 @@ export function getOnboardingModules(
     adyenModule(app, basePath, detailsHref),
     SHOW_PAYROLL_MODULE ? payrollModule(app, basePath) : null,
     foodbuyModule(app, basePath),
+    SHOW_OB_CALL_MODULE ? obCallModule(app, basePath) : null,
   ].filter((m): m is OnboardingModule => m !== null);
 
   return modules.map(m => applyLock(m, quoteAccepted, hasSignedWithoutPaying(app.hubspotIds)));
@@ -709,3 +714,29 @@ function foodbuyModule(app: MerchantApplication, basePath: string): OnboardingMo
   };
 }
 
+// The onboarding call with the AIO buddy (2026-12-15, docs/claude/ob-call.md).
+// Locked by applyLock until the quote is accepted, like the other rows. The
+// booked time isn't spelled out here: this text renders on the server, whose
+// time zone isn't the merchant's, so the page itself shows it.
+function obCallModule(app: MerchantApplication, basePath: string): OnboardingModule {
+  const label = "Onboarding Call";
+  const href = `${basePath}/onboarding-call`;
+  if (app.obCall?.status === "booked") {
+    return {
+      key: "ob_call",
+      label,
+      status: "complete",
+      description: "Your onboarding call is booked. The invite with the Teams link is in your email.",
+      href,
+      ctaLabel: "View or Reschedule",
+    };
+  }
+  return {
+    key: "ob_call",
+    label,
+    status: "not_started",
+    description: "Pick a time for your onboarding call with your AIO buddy, who will set up your system with you.",
+    href,
+    ctaLabel: "Pick a Time",
+  };
+}

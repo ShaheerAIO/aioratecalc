@@ -2322,7 +2322,7 @@ export async function findOwnerByEmail(email: string): Promise<HubspotOwner | nu
 
 export type QuoteContactInput = { firstName: string; lastName: string; email: string; phone?: string };
 
-async function findContactIdByEmail(email: string): Promise<string | null> {
+export async function findContactIdByEmail(email: string): Promise<string | null> {
   const res = await fetchWithRetry(`${BASE}/crm/v3/objects/contacts/search`, {
     method: "POST",
     headers: billingHeaders(),
@@ -3547,4 +3547,288 @@ export async function listCompanyMeetings(companyIds: string[]): Promise<Map<str
     out.set(cid, (meetingIdsByCompany.get(cid) ?? []).map(id => meetings.get(id)).filter((m): m is HubspotMeetingSummary => !!m));
   }
   return out;
+}
+
+// ── Onboarding call (2026-12-15) ───────────────────────────────────────────
+// See docs/claude/ob-call.md. The Outlook invite is sent through Graph
+// (adapters/graphCalendar.ts); HubSpot only LOGS the meeting, because the CRM
+// Meetings API sends no invites. Billing token: it is the app with deal access.
+
+/** The deal's `aio_buddy`, an OWNER-referencing enumeration: the owner id, or null. */
+export async function getDealAioBuddyOwnerId(dealId: string): Promise<string | null> {
+  const res = await fetchWithRetry(
+    `${BASE}/crm/v3/objects/deals/${encodeURIComponent(dealId)}?properties=aio_buddy`,
+    { headers: billingHeaders() },
+  );
+  if (res.status === 404) return null;
+  if (!res.ok) throw hubspotErr(`HubSpot deal ${dealId} fetch failed`, res.status, await res.text());
+  const data = await res.json() as { properties?: Record<string, string | null> };
+  return clean(data.properties?.aio_buddy);
+}
+
+/** One owner by id, or null when it doesn't exist. */
+export async function getOwnerById(ownerId: string): Promise<HubspotOwner | null> {
+  const res = await fetchWithRetry(`${BASE}/crm/v3/owners/${encodeURIComponent(ownerId)}`, { headers: billingHeaders() });
+  if (res.status === 404) return null;
+  if (!res.ok) throw hubspotErr(`HubSpot owner ${ownerId} lookup failed`, res.status, await res.text());
+  const o = await res.json() as { id: string; email?: string | null; firstName?: string | null; lastName?: string | null };
+  const email = clean(o.email);
+  if (!email) return null;
+  return { id: String(o.id), email: email.toLowerCase(), firstName: clean(o.firstName), lastName: clean(o.lastName) };
+}
+
+// HUBSPOT_DEFINED association types, meeting → object.
+const MEETING_TO_CONTACT = 200;
+const MEETING_TO_COMPANY = 188;
+const MEETING_TO_DEAL = 212;
+
+/** The meeting type the portal already uses for OB calls (hs_activity_type option, verified 2026-12-15). */
+export const OB_CALL_ACTIVITY_TYPE = "Onboarding Call";
+
+export type DealMeetingInput = {
+  dealId: string;
+  contactId?: string | null;
+  companyId?: string | null;
+  ownerId: string; // the buddy
+  title: string;
+  bodyHtml: string;
+  startIso: string;
+  endIso: string;
+  location?: string | null; // the Teams join URL
+};
+
+export function dealMeetingProperties(input: Omit<DealMeetingInput, "dealId" | "contactId" | "companyId">): Record<string, string> {
+  const props: Record<string, string> = {
+    hs_timestamp: input.startIso,
+    hs_meeting_title: input.title,
+    hs_meeting_body: input.bodyHtml,
+    hs_meeting_start_time: input.startIso,
+    hs_meeting_end_time: input.endIso,
+    hs_meeting_outcome: "SCHEDULED",
+    hs_activity_type: OB_CALL_ACTIVITY_TYPE,
+    hubspot_owner_id: input.ownerId,
+  };
+  if (input.location) {
+    props.hs_meeting_location = input.location;
+    props.hs_meeting_external_url = input.location;
+  }
+  return props;
+}
+
+/** Logs a scheduled meeting on the deal (and its contact and company, when known). Sends nothing. */
+export async function createDealMeeting(input: DealMeetingInput): Promise<string> {
+  const assoc = (id: string, typeId: number) => ({
+    to: { id },
+    types: [{ associationCategory: "HUBSPOT_DEFINED", associationTypeId: typeId }],
+  });
+  const associations = [assoc(input.dealId, MEETING_TO_DEAL)];
+  if (input.contactId) associations.push(assoc(input.contactId, MEETING_TO_CONTACT));
+  if (input.companyId) associations.push(assoc(input.companyId, MEETING_TO_COMPANY));
+
+  const res = await fetchWithRetry(`${BASE}/crm/v3/objects/meetings`, {
+    method: "POST",
+    headers: billingHeaders(),
+    body: JSON.stringify({ properties: dealMeetingProperties(input), associations }),
+  });
+  if (!res.ok) throw hubspotErr("HubSpot meeting create failed", res.status, await res.text());
+  const data = await res.json() as { id: string };
+  return String(data.id);
+}
+
+/** Updates a logged meeting (a reschedule, or `hs_meeting_outcome: CANCELED`). */
+export async function updateMeeting(meetingId: string, properties: Record<string, string>): Promise<void> {
+  const res = await fetchWithRetry(`${BASE}/crm/v3/objects/meetings/${encodeURIComponent(meetingId)}`, {
+    method: "PATCH",
+    headers: billingHeaders(),
+    body: JSON.stringify({ properties }),
+  });
+  if (!res.ok) throw hubspotErr(`HubSpot meeting ${meetingId} update failed`, res.status, await res.text());
+}
+
+// ── Hardware commissions report (2026-12-16) ────────────────────────────────
+// The admin-only /admin/hardware-commissions page. READ-ONLY: every call here
+// is a GET, a /search POST or a batch /read POST. Billing token throughout (the
+// app with deal, line item, product and owner access). Companies are read with
+// `batchReadCompanies` above (general token).
+
+export type HubspotRecord = { id: string; properties: Record<string, string | null> };
+
+// HubSpot's search index stops paging at 10,000 results per query.
+const SEARCH_RESULT_CAP = 10_000;
+
+/**
+ * Every deal whose `property` falls in [fromMs, toMs] (epoch ms, inclusive),
+ * optionally only in these stages. 200 per page. Throws, rather than returning
+ * a silently short list, when the range holds more than HubSpot will page.
+ */
+export async function searchDealsInDateRange(input: {
+  property: string; fromMs: number; toMs: number; stageIds?: string[]; dealTypes?: string[]; properties: string[];
+}): Promise<HubspotRecord[]> {
+  const filters: Array<Record<string, unknown>> = [
+    { propertyName: input.property, operator: "BETWEEN", value: String(input.fromMs), highValue: String(input.toMs) },
+  ];
+  if (input.stageIds?.length) filters.push({ propertyName: "dealstage", operator: "IN", values: input.stageIds });
+  if (input.dealTypes?.length) filters.push({ propertyName: "dealtype", operator: "IN", values: input.dealTypes });
+  const out: HubspotRecord[] = [];
+  let after: string | undefined;
+  do {
+    const res = await fetchWithRetry(`${BASE}/crm/v3/objects/deals/search`, {
+      method: "POST",
+      headers: billingHeaders(),
+      body: JSON.stringify({
+        filterGroups: [{ filters }],
+        sorts: [{ propertyName: input.property, direction: "ASCENDING" }],
+        properties: input.properties,
+        limit: 200,
+        ...(after ? { after } : {}),
+      }),
+    });
+    if (!res.ok) throw hubspotErr(`HubSpot deal search on ${input.property} failed`, res.status, await res.text());
+    const data = await res.json() as { total?: number; results?: HubspotObject[]; paging?: { next?: { after?: string } } };
+    if ((data.total ?? 0) > SEARCH_RESULT_CAP) {
+      throw new Error(`${data.total} deals match this date range; HubSpot returns at most ${SEARCH_RESULT_CAP}. Narrow the range.`);
+    }
+    for (const r of data.results ?? []) out.push({ id: String(r.id), properties: r.properties ?? {} });
+    after = data.paging?.next?.after;
+  } while (after);
+  return out;
+}
+
+// HUBSPOT_DEFINED deal → company "Primary" (341 is the unlabeled pair).
+const DEAL_TO_COMPANY_PRIMARY_TYPE_ID = 5;
+
+/** Each deal's primary company (else its first company), or null when it has none. */
+export async function readDealPrimaryCompanies(dealIds: string[]): Promise<Map<string, string | null>> {
+  const out = new Map<string, string | null>();
+  for (let i = 0; i < dealIds.length; i += 100) {
+    const res = await fetchWithRetry(`${BASE}/crm/v4/associations/deals/companies/batch/read`, {
+      method: "POST",
+      headers: billingHeaders(),
+      body: JSON.stringify({ inputs: dealIds.slice(i, i + 100).map(id => ({ id })) }),
+    });
+    // 207: some deals have no company; the rest are still good.
+    if (!res.ok) throw hubspotErr("HubSpot deal → company association read failed", res.status, await res.text());
+    const data = await res.json() as {
+      results?: Array<{
+        from?: { id?: string | number };
+        to?: Array<{ toObjectId?: string | number; associationTypes?: Array<{ typeId?: number }> }>;
+      }>;
+    };
+    for (const r of data.results ?? []) {
+      if (r.from?.id === undefined) continue;
+      const to = r.to ?? [];
+      const primary = to.find(t => t.associationTypes?.some(a => a.typeId === DEAL_TO_COMPANY_PRIMARY_TYPE_ID)) ?? to[0];
+      out.set(String(r.from.id), primary?.toObjectId !== undefined ? String(primary.toObjectId) : null);
+    }
+  }
+  return out;
+}
+
+/** Line item ids on each deal. */
+export async function readDealLineItemIds(dealIds: string[]): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  for (let i = 0; i < dealIds.length; i += 100) {
+    const chunk = await batchAssociationIds("deals", "line_items", dealIds.slice(i, i + 100), billingHeaders);
+    for (const [k, v] of chunk) out.set(k, v);
+  }
+  return out;
+}
+
+/** Deals by id, 100 per call. Unknown ids are simply absent. */
+export async function batchReadDeals(ids: string[], properties: string[]): Promise<HubspotRecord[]> {
+  const out: HubspotRecord[] = [];
+  const unique = [...new Set(ids)];
+  for (let i = 0; i < unique.length; i += 100) {
+    const res = await fetchWithRetry(`${BASE}/crm/v3/objects/deals/batch/read`, {
+      method: "POST",
+      headers: billingHeaders(),
+      body: JSON.stringify({ properties, inputs: unique.slice(i, i + 100).map(id => ({ id })) }),
+    });
+    // 207: some ids didn't resolve. 404: none did.
+    if (res.status === 404) continue;
+    if (!res.ok) throw hubspotErr("HubSpot deal batch read failed", res.status, await res.text());
+    const data = await res.json() as { results?: HubspotObject[] };
+    for (const r of data.results ?? []) out.push({ id: String(r.id), properties: r.properties ?? {} });
+  }
+  return out;
+}
+
+/** Line items by id, 100 per call. */
+export async function batchReadLineItems(ids: string[], properties: string[]): Promise<HubspotRecord[]> {
+  const out: HubspotRecord[] = [];
+  const unique = [...new Set(ids)];
+  for (let i = 0; i < unique.length; i += 100) {
+    const res = await fetchWithRetry(`${BASE}/crm/v3/objects/line_items/batch/read`, {
+      method: "POST",
+      headers: billingHeaders(),
+      body: JSON.stringify({ properties, inputs: unique.slice(i, i + 100).map(id => ({ id })) }),
+    });
+    if (!res.ok) throw hubspotErr("HubSpot line item batch read failed", res.status, await res.text());
+    const data = await res.json() as { results?: HubspotObject[] };
+    for (const r of data.results ?? []) out.push({ id: String(r.id), properties: r.properties ?? {} });
+  }
+  return out;
+}
+
+/** Every portal owner, active and archived (a deal can still name a rep who has left). */
+export async function listAllOwners(): Promise<HubspotOwner[]> {
+  const out: HubspotOwner[] = [];
+  for (const archived of [false, true]) {
+    let after: string | undefined;
+    do {
+      const params = new URLSearchParams({ limit: "500", archived: String(archived), ...(after ? { after } : {}) });
+      const res = await fetchWithRetry(`${BASE}/crm/v3/owners/?${params}`, { headers: billingHeaders() });
+      if (!res.ok) throw hubspotErr("HubSpot owner list failed", res.status, await res.text());
+      const data = await res.json() as {
+        results?: Array<{ id: string | number; email?: string | null; firstName?: string | null; lastName?: string | null }>;
+        paging?: { next?: { after?: string } };
+      };
+      for (const o of data.results ?? []) {
+        out.push({ id: String(o.id), email: clean(o.email) ?? "", firstName: clean(o.firstName), lastName: clean(o.lastName) });
+      }
+      after = data.paging?.next?.after;
+    } while (after);
+  }
+  return out;
+}
+
+/** The value/label options of an enumeration DEAL property (e.g. `dealtype`). */
+export async function readDealPropertyOptions(name: string): Promise<Array<{ value: string; label: string }>> {
+  const res = await fetchWithRetry(`${BASE}/crm/v3/properties/deals/${encodeURIComponent(name)}`, { headers: billingHeaders() });
+  if (!res.ok) throw hubspotErr(`HubSpot deal property ${name} read failed`, res.status, await res.text());
+  const data = await res.json() as { options?: Array<{ value?: string; label?: string; hidden?: boolean }> };
+  return (data.options ?? [])
+    .filter(o => o.value && !o.hidden)
+    .map(o => ({ value: o.value!, label: o.label || o.value! }));
+}
+
+/**
+ * Products by id INCLUDING inactive and archived ones, for line items that
+ * reference a product `listProducts` no longer returns. Ids HubSpot doesn't
+ * return even archived are simply absent.
+ */
+export async function batchReadProductsById(ids: string[]): Promise<CatalogProduct[]> {
+  const found = new Map<string, CatalogProduct>();
+  const read = async (wanted: string[], archived: boolean) => {
+    for (let i = 0; i < wanted.length; i += 100) {
+      const res = await fetchWithRetry(`${BASE}/crm/v3/objects/products/batch/read?archived=${archived}`, {
+        method: "POST",
+        headers: billingHeaders(),
+        body: JSON.stringify({ properties: PRODUCT_PROPS, inputs: wanted.slice(i, i + 100).map(id => ({ id })) }),
+      });
+      // 207: some ids didn't resolve. 404: none did.
+      if (res.status === 404) continue;
+      if (!res.ok) throw hubspotErr("HubSpot product batch read failed", res.status, await res.text());
+      const data = await res.json() as { results?: Array<{ id: string; properties: Record<string, string | null> }> };
+      for (const r of data.results ?? []) {
+        const { status: _status, ...product } = toCatalogProduct({ id: String(r.id), properties: r.properties ?? {} });
+        found.set(product.hubspotProductId, product);
+      }
+    }
+  };
+  const unique = [...new Set(ids)];
+  await read(unique, false);
+  const missing = unique.filter(id => !found.has(id));
+  if (missing.length) await read(missing, true);
+  return [...found.values()];
 }

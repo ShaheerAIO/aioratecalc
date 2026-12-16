@@ -2,9 +2,9 @@ import "server-only";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { merchantApplications, appSettings } from "@/lib/db/schema";
-import type { IStorage, StorageScope, CustomerApplicationPatch } from "./storageInterface";
+import type { IStorage, StorageScope, CustomerApplicationPatch, ObCallWriter } from "./storageInterface";
 import { rowToApp, appToRow } from "./applicationRow";
-import type { MerchantApplication, AppSettings, HandoffSurvey } from "@/types/merchant";
+import type { MerchantApplication, AppSettings, HandoffSurvey, ObCall } from "@/types/merchant";
 import { DEFAULT_PROCESSOR } from "@/lib/defaults";
 
 /**
@@ -74,6 +74,26 @@ export class PostgresAdapter implements IStorage {
       db
         .update(merchantApplications)
         .set({ handoffSurvey: survey, updatedAt: new Date() })
+        .where(where)
+        .returning({ id: merchantApplications.id })
+    );
+    return rows.length > 0;
+  }
+
+  /**
+   * Writes ONLY the ob_call column (see saveHandoffSurvey for why). A rep
+   * writes only their own row; a customer only a row linked to them.
+   */
+  async saveObCall(writer: ObCallWriter, id: string, obCall: ObCall): Promise<boolean> {
+    const where = writer.kind === "customer"
+      ? and(eq(merchantApplications.id, id), eq(merchantApplications.customerUserId, writer.userId))
+      : writer.scope.role === "admin"
+        ? eq(merchantApplications.id, id)
+        : and(eq(merchantApplications.id, id), eq(merchantApplications.ownerUserId, writer.scope.userId));
+    const rows = await dbWrite("save the onboarding call", () =>
+      db
+        .update(merchantApplications)
+        .set({ obCall, updatedAt: new Date() })
         .where(where)
         .returning({ id: merchantApplications.id })
     );

@@ -254,6 +254,9 @@ export const merchantApplications = pgTable("merchant_applications", {
   // The sales handoff survey (migration 0034). Written ONLY by
   // actions/handoffSurvey.ts, never by appToRow — see HandoffSurvey.
   handoffSurvey: jsonb("handoff_survey").$type<MerchantApplication["handoffSurvey"]>(),
+  // The onboarding call (migration 0036). Written ONLY by actions/obCall.ts,
+  // never by appToRow — see ObCall.
+  obCall: jsonb("ob_call").$type<MerchantApplication["obCall"]>(),
   // What kind of quote this is — it decides which products may be on it, which
   // platform line was derived, and whether there's a processing rate at all.
   // Nullable because rows predate quote types. "full_pos"/"food_truck" are the
@@ -462,3 +465,25 @@ export const checkPayrollInvoices = pgTable("check_payroll_invoices", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [uniqueIndex("check_payroll_invoices_company_period").on(t.checkCompanyId, t.periodStart)]);
+
+// Hardware commissions report (2026-12-16): an admin's adjustments to the
+// computed commissions (waive a company's or one line's hardware, override a
+// company's plan, exclude a company, flag one for review). EasyOB-only: nothing
+// is written to HubSpot. Never hard-deleted: removing one sets `deletedAt`, so
+// the history of who changed a payout stays. `kind` decides which of the
+// nullable columns are set (see commissionReportData.ts `rowToAdjustment`);
+// `reason` is the reason on waivers/exclusions and the note on a flag.
+export const commissionAdjustments = pgTable("commission_adjustments", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  kind: text("kind").notNull(), // waive_company | waive_line | plan_override | exclude_company | exclude_rep | flag
+  companyId: text("company_id"),
+  lineItemId: text("line_item_id"),
+  plan: text("plan"),
+  scope: text("scope"),
+  reason: text("reason"),
+  ownerId: text("owner_id"),
+  ownerName: text("owner_name"),
+  createdBy: text("created_by").notNull(), // users.id, or "seed"
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
+});

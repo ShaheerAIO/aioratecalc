@@ -1,0 +1,88 @@
+/* The onboarding-call slot picker, shared by the rep/admin account panel and
+   the customer portal. Self-contained so it renders the same on both. */
+
+.picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.meta {
+  font-size: 0.8rem;
+  color: var(--ink-3);
+  margin: 0;
+}
+
+.fields {
+  display: flex;
+  gap: var(--space-sm);
+  flex-wrap: wrap;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3xs, 0.25rem);
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+
+.input {
+  font-family: var(--font-body);
+  font-size: 0.85rem;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  padding: var(--space-xs) var(--space-sm);
+  min-width: 11rem;
+}
+.input:disabled { opacity: 0.6; }
+
+.link {
+  font: inherit;
+  color: var(--accent);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.input:focus-visible,
+.link:focus-visible,
+.confirm:focus-visible,
+.cancel:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.summary {
+  font-size: 0.85rem;
+  color: var(--ink-2);
+  line-height: 1.5;
+  margin: 0;
+}
+
+.actions { display: flex; gap: var(--space-xs); flex-wrap: wrap; }
+
+.confirm,
+.cancel {
+  font-family: var(--font-body);
+  font-size: 0.8rem;
+  font-weight: 700;
+  border-radius: var(--radius-pill);
+  padding: var(--space-xs) var(--space-md);
+  cursor: pointer;
+}
+
+.confirm { color: #fff; background: var(--accent); border: none; }
+.confirm:disabled { opacity: 0.6; cursor: default; }
+.cancel { color: var(--ink-2); background: transparent; border: 1px solid var(--rule); }
+
+.error {
+  font-size: 0.85rem;
+  color: var(--danger);
+  background: var(--danger-bg);
+  border-radius: var(--radius-sm);
+  padding: var(--space-xs) var(--space-sm);
+  margin: 0;
+}

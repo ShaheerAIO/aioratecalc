@@ -1192,6 +1192,25 @@ export type DealLink = {
   linkedByUserId: string;
 };
 
+// The onboarding (OB) call, booked from EasyOB (2026-12-15). The Outlook event
+// lives on the AIO buddy's calendar (Graph, app permission); HubSpot gets a
+// logged meeting on the deal. See docs/claude/ob-call.md.
+export type ObCallPerson = { email: string; name: string | null };
+export type ObCall = {
+  status: "booked" | "cancelled";
+  startIso: string; // UTC
+  endIso: string;
+  buddy: ObCallPerson & { ownerId: string };
+  attendees: string[]; // everyone invited besides the buddy (the organizer)
+  graph: { eventId: string; iCalUId: string | null; joinUrl: string | null };
+  // The logged HubSpot meeting. Null when that step failed; `hubspotError` says why.
+  hubspot: { meetingId: string; dealId: string } | null;
+  hubspotError?: string | null;
+  bookedBy: { kind: "staff" | "customer"; userId: string };
+  bookedAt: string;
+  updatedAt: string;
+};
+
 // "Stage 1: Sales handoff" pre-onboarding survey (2026-12-03, product owner).
 // Filled by the salesperson, posted as one pinned note on the HubSpot deal.
 // Partial saves are allowed; completeness is computed (lib/handoffSurvey.ts),
@@ -1280,6 +1299,9 @@ export type MerchantApplication = {
   // The sales handoff survey (migration 0034). Optional for the same reason:
   // only rowToApp populates it, and only actions/handoffSurvey.ts writes it.
   handoffSurvey?: HandoffSurvey | null;
+  // The onboarding call (migration 0036). Optional for the same reason: only
+  // rowToApp populates it, and only actions/obCall.ts writes it.
+  obCall?: ObCall | null;
   // Draft quotes + admin override approval. quoteStatus null = live.
   quoteStatus?: QuoteStatus | null;
   quoteApproval?: QuoteApproval | null;

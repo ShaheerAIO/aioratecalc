@@ -30,6 +30,7 @@ export function rowToApp(row: ApplicationRow): MerchantApplication {
     hubspotIds: row.hubspotIds,
     hubspotInvoice: row.hubspotInvoice,
     handoffSurvey: row.handoffSurvey ?? null,
+    obCall: row.obCall ?? null,
     quoteStatus: (row.quoteStatus as QuoteStatus | null) ?? null,
     quoteApproval: row.quoteApproval ?? null,
     pendingDealChoice: row.pendingDealChoice ?? null,
@@ -76,6 +77,7 @@ export function appToRow(app: MerchantApplication) {
     // hubspotInvoice deliberately absent: only oneTimeInvoice.ts writes it.
     // handoffSurvey likewise: only actions/handoffSurvey.ts writes it, so a
     // quote save from a stale copy of the row can't erase a survey.
+    // obCall likewise: only actions/obCall.ts writes it.
     quoteStatus: app.quoteStatus ?? null,
     quoteApproval: app.quoteApproval ?? null,
     pendingDealChoice: app.pendingDealChoice ?? null,

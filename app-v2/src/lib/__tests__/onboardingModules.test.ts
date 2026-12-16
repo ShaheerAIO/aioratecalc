@@ -278,7 +278,7 @@ describe("rate-only quote (empty quoteLines) discriminator", () => {
 });
 
 describe("getOnboardingModules — order and composition", () => {
-  it("returns quote (& billing), adyen, foodbuy in that order", () => {
+  it("returns quote (& billing), adyen, foodbuy in that order (onboarding call hidden: SHOW_OB_CALL_MODULE)", () => {
     const keys = getOnboardingModules(BASE_APP).map(m => m.key);
     expect(keys).toEqual(["quote", "adyen", "foodbuy"]);
   });

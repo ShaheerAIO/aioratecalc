@@ -95,6 +95,7 @@ export function AppNav({ role, userName }: { role: NavRole; userName?: string })
               onToggle={() => setOpenMenu(m => (m === "account" ? null : "account"))}
             >
               <MenuLink href="/admin/live-accounts" pathname={pathname}>Live Accounts</MenuLink>
+              <MenuLink href="/admin/hardware-commissions" pathname={pathname}>Hardware Commissions</MenuLink>
               <MenuLink href="/admin/payroll-billing" pathname={pathname}>Payroll Billing</MenuLink>
               <form action={logoutAction}>
                 <button type="submit" className={styles.menuItem}>Sign Out</button>

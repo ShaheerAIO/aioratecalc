@@ -1,4 +1,4 @@
-import type { MerchantApplication, AppSettings, HandoffSurvey } from "@/types/merchant";
+import type { MerchantApplication, AppSettings, HandoffSurvey, ObCall } from "@/types/merchant";
 
 // Caller identity for ownership-scoped access: a rep's application methods
 // mean "mine"; an admin's mean "all". Settings/submissions are global tables,
@@ -27,12 +27,16 @@ export type CustomerApplicationPatch = Partial<
 // client component (a Postgres-backed implementation needs DB credentials
 // and a server-only driver). Client code calls Server Actions/API routes,
 // which instantiate an implementation using the session-derived scope.
+/** Who is writing the OB call: staff (scoped like every other write) or the customer who owns the row. */
+export type ObCallWriter = { kind: "staff"; scope: StorageScope } | { kind: "customer"; userId: string };
+
 export interface IStorage {
   listApplications(scope: StorageScope): Promise<MerchantApplication[]>;
   getApplication(scope: StorageScope, id: string): Promise<MerchantApplication | null>;
   saveApplication(scope: StorageScope, app: MerchantApplication): Promise<void>;
   deleteApplication(scope: StorageScope, id: string): Promise<void>;
   saveHandoffSurvey(scope: StorageScope, id: string, survey: HandoffSurvey): Promise<boolean>;
+  saveObCall(writer: ObCallWriter, id: string, obCall: ObCall): Promise<boolean>;
   getSettings(): Promise<AppSettings>;
   saveSettings(scope: StorageScope, s: AppSettings): Promise<void>;
   // Customer-scoped access — a separate scoping dimension from StorageScope's
