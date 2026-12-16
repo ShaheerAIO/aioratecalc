@@ -389,7 +389,7 @@ export function HardwareCommissions() {
                         <Fragment key={c.companyId}>
                           <tr id={`co-${c.companyId}`}>
                             <td><button type="button" className={styles.textButton} onClick={() => toggle(c.companyId)}>{open.has(c.companyId) ? "▾" : "▸"}</button></td>
-                            <td className={styles.name}>{c.companyName}<AdjustChip adjs={cAdjs} companyName={c.companyName} /></td>
+                            <td className={styles.name}>{c.companyName}</td>
                             <td>{PLAN_LABELS[c.plan]}{c.planSource === "override" && <span className={styles.chip}>override</span>}</td>
                             <td className={styles.num}>{c.dealCount}</td>
                             <td className={`${styles.num} ${neg(c.ae)}`}>{money(c.ae)}</td>
@@ -400,6 +400,8 @@ export function HardwareCommissions() {
                               {c.noCostLines > 0 && <span className={`${styles.chip} ${styles.chipWarn}`}>{c.noCostLines} no cost</span>}
                             </td>
                             <td className={styles.menuCell}>
+                              {/* Here, not after the name: a long name pushed it onto its own line. */}
+                              <AdjustChip adjs={cAdjs} companyName={c.companyName} />
                               <AdjustMenu actions={COMPANY_ACTIONS.map(a => ({ ...a }))} adjs={cAdjs} onRemove={id => void removeAdj(id)}
                                 onAction={kind => {
                                   const a = COMPANY_ACTIONS.find(x => x.kind === kind)!;
