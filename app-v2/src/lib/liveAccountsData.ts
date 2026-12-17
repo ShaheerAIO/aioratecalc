@@ -7,15 +7,19 @@ import { getEffectiveRole } from "@/lib/auth/getEffectiveRole";
 import {
   batchReadCompanies,
   listAllSubscriptions,
+  listAllOwners,
   listCompanyMeetings,
+  readDealsBillingNotes,
   searchCompaniesByText,
   searchCompaniesWithProperty,
   type HubspotCompanyRecord,
   type HubspotMeetingSummary,
+  type HubspotOwner,
   type HubspotSubscriptionSummary,
 } from "@/lib/adapters/hubspot";
 import { listAioBusinesses } from "@/lib/adapters/aioDashboard";
 import {
+  BILLING_NOTE_STATUSES,
   COMPANY_STATUS_PROP,
   CUSTOMER_SUB_STATUSES,
   MIGRATED_TENANT_PROP,
@@ -28,6 +32,7 @@ import {
   tenantsNeedingNameSearch,
   type AioBusiness,
   type LiveAccountsResult,
+  type SubscriptionRecord,
   type TenantActivity,
 } from "@/lib/liveAccounts";
 
@@ -39,7 +44,7 @@ import {
 // for CACHE_SECONDS across all admins. The "Refresh now" button clears it.
 // The admin check stays outside the cache and runs on every request.
 
-const COMPANY_PROPS = ["name", "city", "address", TENANT_ID_PROP, MIGRATED_TENANT_PROP, COMPANY_STATUS_PROP];
+const COMPANY_PROPS = ["name", "city", "address", "hubspot_owner_id", TENANT_ID_PROP, MIGRATED_TENANT_PROP, COMPANY_STATUS_PROP];
 const WINDOW_DAYS = 30;
 const SEARCH_CONCURRENCY = 3;
 const CACHE_SECONDS = 300;
@@ -56,6 +61,8 @@ export type LiveAccountsPageData = {
   manualLinks: Record<string, string>;
   /** Every tenant the picker can link a company to: AIO businesses plus any transacting tenant. */
   tenantOptions: { id: string; label: string }[];
+  /** HubSpot company id → its owner's name (the company's rep). */
+  repByCompany: Record<string, string>;
 };
 
 async function mapPool<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
@@ -132,14 +139,25 @@ async function fetchLiveAccounts(): Promise<LiveAccountsPageData> {
     }
   }
 
-  const [activity, subscriptions, withTenantId, withMigratedId, aioRaw, linkRows] = await Promise.all([
+  const [activity, rawSubscriptions, withTenantId, withMigratedId, aioRaw, linkRows, owners] = await Promise.all([
     attempt("Adyen activity (merchant_daily_actuals)", () => loadActivity(since), [] as TenantActivity[]),
     attempt("HubSpot subscriptions", listAllSubscriptions, [] as HubspotSubscriptionSummary[]),
     attempt("HubSpot companies with tenant_id", () => searchCompaniesWithProperty(TENANT_ID_PROP, COMPANY_PROPS), [] as HubspotCompanyRecord[]),
     attempt("HubSpot companies with migrated tenant id", () => searchCompaniesWithProperty(MIGRATED_TENANT_PROP, COMPANY_PROPS), [] as HubspotCompanyRecord[]),
     attempt("AIO dashboard business list (names only)", listAioBusinesses, [] as Awaited<ReturnType<typeof listAioBusinesses>>),
     attempt("Manual links (live_account_links)", () => db.select().from(liveAccountLinks), [] as (typeof liveAccountLinks.$inferSelect)[]),
+    attempt("HubSpot owners (rep names)", listAllOwners, [] as HubspotOwner[]),
   ]);
+
+  // The rep's Billing Notes card, only for deals behind a delayed or troubled subscription.
+  const noteDealIds = [...new Set(rawSubscriptions
+    .filter(s => BILLING_NOTE_STATUSES.includes((s.status ?? "").trim().toLowerCase()))
+    .flatMap(s => s.dealIds))];
+  const notesByDeal = await attempt("HubSpot deal billing notes", () => readDealsBillingNotes(noteDealIds), new Map<string, string>());
+  const subscriptions: SubscriptionRecord[] = rawSubscriptions.map(s => ({
+    ...s,
+    dealBillingNotes: s.dealIds.map(d => notesByDeal.get(d)).filter((n): n is string => !!n),
+  }));
 
   // Admin-set links win over the shipped overrides and every automatic match.
   const manualLinks = Object.fromEntries(linkRows.map(l => [l.tenantId, l.hubspotCompanyId]));
@@ -211,6 +229,13 @@ async function fetchLiveAccounts(): Promise<LiveAccountsPageData> {
     .map(([id, name]) => ({ id, label: `${name} · ${id}` }))
     .sort((a, b) => a.label.localeCompare(b.label));
 
+  const ownerNames = new Map(owners.map(o => [o.id, [o.firstName, o.lastName].filter(Boolean).join(" ") || o.email]));
+  const repByCompany: Record<string, string> = {};
+  for (const c of companyList) {
+    const name = ownerNames.get(c.properties.hubspot_owner_id ?? "");
+    if (name) repByCompany[c.id] = name;
+  }
+
   const adyenDataThrough = activity.reduce<string | null>((max, a) => (a.lastTxDate && (!max || a.lastTxDate > max) ? a.lastTxDate : max), null);
-  return { result, warnings, asOf: now.toISOString(), since, until, adyenDataThrough, manualLinks, tenantOptions };
+  return { result, warnings, asOf: now.toISOString(), since, until, adyenDataThrough, manualLinks, tenantOptions, repByCompany };
 }

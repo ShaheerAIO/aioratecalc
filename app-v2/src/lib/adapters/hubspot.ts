@@ -3348,6 +3348,7 @@ export type HubspotSubscriptionSummary = {
   startDate: string | null;       // hs_recurring_billing_start_date
   lineItemNames: string[];        // what it actually sells (hs_name is only "<first item> + N more")
   companyIds: string[];
+  dealIds: string[];
 };
 
 /** Every subscription in the portal (≈298 on 2026-12-11), with its companies:
@@ -3386,8 +3387,9 @@ export async function listAllSubscriptions(): Promise<HubspotSubscriptionSummary
         startDate: clean(p.hs_recurring_billing_start_date),
         lineItemNames: [],
         companyIds: dedupeCompanyIds(r.associations?.companies?.results),
+        dealIds: dedupeCompanyIds(r.associations?.deals?.results),
       });
-      dealsBySub.set(String(r.id), dedupeCompanyIds(r.associations?.deals?.results));
+      dealsBySub.set(String(r.id), out[out.length - 1].dealIds);
     }
     after = data.paging?.next?.after;
   } while (after);
@@ -3426,6 +3428,25 @@ export async function listAllSubscriptions(): Promise<HubspotSubscriptionSummary
     }
   }
   for (const s of out) s.lineItemNames = (lineIdsBySub.get(s.id) ?? []).map(id => lineName.get(id)).filter((n): n is string => !!n);
+  return out;
+}
+
+/** The deal's `billing_notes` (the rep's "Billing Notes" card), per deal id, 100 per call. Blank notes are absent. */
+export async function readDealsBillingNotes(dealIds: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (let i = 0; i < dealIds.length; i += 100) {
+    const res = await fetchWithRetry(`${BASE}/crm/v3/objects/deals/batch/read`, {
+      method: "POST",
+      headers: billingHeaders(),
+      body: JSON.stringify({ properties: ["billing_notes"], inputs: dealIds.slice(i, i + 100).map(id => ({ id })) }),
+    });
+    if (!res.ok) throw hubspotErr("HubSpot deal billing notes read failed", res.status, await res.text());
+    const data = await res.json() as { results?: HubspotObject[] };
+    for (const d of data.results ?? []) {
+      const note = clean(d.properties?.billing_notes);
+      if (note) out.set(String(d.id), note);
+    }
+  }
   return out;
 }
 

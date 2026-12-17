@@ -132,6 +132,21 @@ first, each row with the Link picker):
   starts later · Payment issue); then **Not counted**: Paid, no marketing session yet
   (`marketing_no_discovery`) · Paused (marketing).
 - Suggested HubSpot fixes: a third drawer, only when there are any.
+**Rep name (2026-12-17).** Each company row shows the HubSpot company owner (`hubspot_owner_id`, read
+with the company properties; names from `listAllOwners`, archived owners included) after the company
+name. It's the company owner, not the deal owner, and is blank when the company has none or it's a
+tenant row with no company. An owner-list failure is a warning and the names are just missing.
+**Billing notes column and no volume on Marketing (2026-12-17, product owner).** The Marketing drawer
+has no 30d volume column (marketing customers don't transact, by the rules above). The "Billing starts
+later" and "Payment issue" sub-drawers (both drawers) have a **Billing notes** column showing the rep's
+**deal `billing_notes`** ("Billing Notes" card, where reps write why billing is delayed; the same
+property EasyOB writes the quote note to). Read with `readDealsBillingNotes` (billing token, 100 per
+batch) only for deals of subscriptions in `BILLING_NOTE_STATUSES` (scheduled, unpaid, past_due,
+paused), via the subscription → deal associations `listAllSubscriptions` already reads. A row shows the
+notes of its delayed/troubled subscriptions' deals, de-duplicated, one per line; "No billing note on
+the deal" when blank. Marketing rows use only the marketing subscriptions (`marketingBillingNote`);
+ordering tenant rows use the confirmed company's platform subscriptions. First version (same day)
+summarised subscription status/start date instead; the product owner wanted the rep's note.
 The old Needs attention drawer, Customers list and separate live/signed/churned/paused lists are gone;
 their rows live in the sub-drawers. A marketing customer needs its *marketing* subscription signed
 (active/past_due/scheduled/unpaid), not just any product subscription.

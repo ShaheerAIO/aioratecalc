@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   TENANT_COMPANY_OVERRIDES,
   addressesAgree,
+  billingNote,
   buildLiveAccounts,
   namesDisagree,
   subscriptionKinds,
@@ -35,6 +36,20 @@ const sub = (companyId: string, name: string, status = "active"): SubscriptionRe
   lastPaymentDate: null,
   lastPaymentStatus: null,
   companyIds: [companyId],
+});
+
+describe("billingNote", () => {
+  it("shows the deal's Billing Notes only for delayed or troubled subscriptions", () => {
+    const active = { ...sub("c1", "AIO All-in-One Platform"), dealBillingNotes: ["Standard billing"] };
+    expect(billingNote([active])).toBeNull();
+    const scheduled = { ...sub("c1", "AIO All-in-One Platform", "scheduled"), dealBillingNotes: ["Free first month, bill from Jan 5"] };
+    const unpaid = { ...sub("c1", "AIO Marketing Platform", "unpaid"), dealBillingNotes: ["Free first month, bill from Jan 5", "Waiting on new ACH form"] };
+    expect(billingNote([active, scheduled, unpaid])).toBe("Free first month, bill from Jan 5\nWaiting on new ACH form");
+  });
+
+  it("is null when the deal has no Billing Notes", () => {
+    expect(billingNote([sub("c1", "AIO All-in-One Platform", "scheduled")])).toBeNull();
+  });
 });
 
 const act = (tenantId: string, txCount: number, volume = txCount * 10): TenantActivity => ({

@@ -191,6 +191,8 @@ export type SubscriptionRecord = {
   /** Names of the subscription's line items; decides ordering vs marketing (see subscriptionKinds). */
   lineItemNames?: string[];
   companyIds: string[];
+  /** `billing_notes` of the subscription's deals (the rep's reason for a delay etc.), when read. */
+  dealBillingNotes?: string[];
 };
 
 export type TenantActivity = { tenantId: string; txCount: number; volume: number; lastTxDate: string | null };
@@ -409,6 +411,8 @@ export type AccountRow = {
   match: MatchLabel;
   candidates: { id: string; name: string }[];
   subscriptions: string;
+  /** Delayed start or payment trouble on the row's subscriptions (billingNote), or null. */
+  billingNote: string | null;
   discovery: string | null;
   notes: string[];
 };
@@ -464,6 +468,9 @@ export type CustomerRow = {
   volume: number;
   lastTxDate: string | null;
   subscriptions: string;
+  billingNote: string | null;
+  /** billingNote of the marketing subscriptions alone (the Marketing drawer shows it). */
+  marketingBillingNote: string | null;
   notes: string[];
 };
 
@@ -501,6 +508,20 @@ function summarizeSubscriptions(subs: SubscriptionRecord[]): string {
       return `${label}${bits ? ` (${bits})` : ""}`;
     })
     .join("; ");
+}
+
+/** Subscription statuses whose deal's Billing Notes the page shows: a delayed start or a payment problem. */
+export const BILLING_NOTE_STATUSES = ["scheduled", "unpaid", "past_due", "paused"];
+
+/**
+ * The rep's Billing Notes (deal `billing_notes`) behind any delayed or troubled
+ * subscription, de-duplicated, one per line. Null when there are none.
+ */
+export function billingNote(subs: SubscriptionRecord[]): string | null {
+  const notes = subs
+    .filter(s => BILLING_NOTE_STATUSES.includes(statusOf(s)))
+    .flatMap(s => s.dealBillingNotes ?? []);
+  return notes.length ? [...new Set(notes)].join("\n") : null;
 }
 
 function churnNotes(company: CompanyRecord, txCount: number, activeSub: boolean): string[] {
@@ -632,6 +653,7 @@ export function buildLiveAccounts(input: LiveAccountsInput): LiveAccountsResult 
       match: confirmed.some(t => overrides[t] === cid) ? "override" : tenantIds.length ? "tenant id" : "unmatched",
       candidates: [],
       subscriptions: summarizeSubscriptions(subs),
+      billingNote: billingNote(subs),
       notes,
     };
 
@@ -706,6 +728,7 @@ export function buildLiveAccounts(input: LiveAccountsInput): LiveAccountsResult 
       match: MATCH_LABEL[m.kind],
       candidates: m.candidates,
       subscriptions: m.companyId ? summarizeSubscriptions(platformSubs.length ? platformSubs : subsByCompany.get(m.companyId) ?? []) : "—",
+      billingNote: billingNote(confirmedSubs),
       discovery: null,
       notes,
     });
@@ -803,6 +826,8 @@ export function buildLiveAccounts(input: LiveAccountsInput): LiveAccountsResult 
       marketingAddOn,
       ...sumActivity(transacting),
       subscriptions: summarizeSubscriptions(current),
+      billingNote: billingNote(current),
+      marketingBillingNote: billingNote(current.filter(s => sells(s, "marketing"))),
       notes: [],
     };
     (isPaused ? paused : customers).push(row);
@@ -832,6 +857,8 @@ export function buildLiveAccounts(input: LiveAccountsInput): LiveAccountsResult 
       volume: a.volume,
       lastTxDate: a.lastTxDate,
       subscriptions: "—",
+      billingNote: null,
+      marketingBillingNote: null,
       notes,
     });
   }

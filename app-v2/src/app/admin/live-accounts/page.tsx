@@ -22,6 +22,7 @@ export default async function LiveAccountsPage() {
   const data = await loadLiveAccounts();
   const { buckets, fixes, customers, paused } = data.result;
   const links = data.manualLinks;
+  const reps = data.repByCompany ?? {};
 
   // Ordering: live on card transactions alone (last 30 days), billed or not.
   const orderingGroups = [
@@ -49,6 +50,7 @@ export default async function LiveAccountsPage() {
       billing_starts: "Free month or delayed start: the marketing subscription is scheduled and billing hasn't started yet.",
       payment_issue: "Marketing subscription unpaid: a failed payment.",
     }[b],
+    billing: b,
     rows: marketing.filter(r => r.marketingBilling === b),
   }));
   const marketingNotCounted = [
@@ -100,19 +102,27 @@ export default async function LiveAccountsPage() {
 
         <Drawer title="Ordering" count={ordering.length} line={`${money(orderingVolume)} card volume, last 30 days · ${orderingGroups.map(g => `${g.rows.length} ${g.title.toLowerCase()}`).join(" · ")}`}>
           {orderingGroups.map(g => (
-            <SubDrawer key={g.title} title={g.title} desc={g.desc} rows={g.rows} links={links} detail={r => r.subscriptions} />
+            <SubDrawer
+              key={g.title}
+              title={g.title}
+              desc={g.desc}
+              rows={g.rows}
+              links={links} reps={reps}
+              billingNotes={g.rows === buckets.signed_billing_pending || g.rows === buckets.payment_issue}
+              detail={r => r.subscriptions}
+            />
           ))}
           <div className={styles.notCounted}>Of these</div>
           <SubDrawer
             title="Also pays for marketing"
             desc="Ordering customers whose subscription includes the AIO Marketing Platform. Counted under Ordering only."
             rows={marketingAddOn.map(asAccountRow)}
-            links={links}
+            links={links} reps={reps}
             detail={r => r.subscriptions}
           />
           <div className={styles.notCounted}>Not counted</div>
           {orderingNotCounted.map(g => (
-            <SubDrawer key={g.title} title={g.title} desc={g.desc} rows={g.rows} links={links} detail={r => r.subscriptions} />
+            <SubDrawer key={g.title} title={g.title} desc={g.desc} rows={g.rows} links={links} reps={reps} detail={r => r.subscriptions} />
           ))}
         </Drawer>
 
@@ -122,17 +132,16 @@ export default async function LiveAccountsPage() {
               key={g.title}
               title={g.title}
               desc={g.desc}
-              rows={g.rows.map(asAccountRow)}
-              links={links}
-              detail={r => {
-                const c = marketing.find(m => m.key === r.key)!;
-                return <>{c.marketingBillingStarts && <div>Billing starts {c.marketingBillingStarts}</div>}{c.marketingSession}</>;
-              }}
+              rows={g.rows.map(r => ({ ...asAccountRow(r), billingNote: r.marketingBillingNote }))}
+              links={links} reps={reps}
+              showVolume={false}
+              billingNotes={g.billing !== "billed"}
+              detail={r => marketing.find(m => m.key === r.key)!.marketingSession}
             />
           ))}
           <div className={styles.notCounted}>Not counted</div>
           {marketingNotCounted.map(g => (
-            <SubDrawer key={g.title} title={g.title} desc={g.desc} rows={g.rows} links={links} detail={r => r.discovery ?? r.subscriptions} />
+            <SubDrawer key={g.title} title={g.title} desc={g.desc} rows={g.rows} links={links} reps={reps} showVolume={false} detail={r => r.discovery ?? r.subscriptions} />
           ))}
         </Drawer>
 
@@ -181,13 +190,19 @@ function Drawer({ title, count, line, children }: { title: string; count: number
   );
 }
 
-/** One group inside a drawer, closed by default, largest card volume first. */
-function SubDrawer({ title, desc, rows, links, detail }: {
+/**
+ * One group inside a drawer, closed by default, largest card volume first.
+ * `billingNotes` adds the deal's Billing Notes column (delayed billing, payment issues).
+ */
+function SubDrawer({ title, desc, rows, links, reps, detail, showVolume = true, billingNotes: showBilling = false }: {
   title: string;
   desc: string;
   rows: AccountRow[];
   links: Record<string, string>;
+  reps: Record<string, string>;
   detail: (r: AccountRow) => React.ReactNode;
+  showVolume?: boolean;
+  billingNotes?: boolean;
 }) {
   const sorted = [...rows].sort((a, b) => b.volume - a.volume || (a.companyName ?? "").localeCompare(b.companyName ?? ""));
   return (
@@ -199,13 +214,24 @@ function SubDrawer({ title, desc, rows, links, detail }: {
       ) : (
         <div className={styles.panel}>
           <table className={styles.table}>
-            <thead><tr><th>Company</th><th>Tenant</th><th className={styles.num}>30d volume</th><th>Detail</th></tr></thead>
+            <thead>
+              <tr>
+                <th>Company</th>
+                <th>Tenant</th>
+                {showVolume && <th className={styles.num}>30d volume</th>}
+                {showBilling && <th>Billing notes</th>}
+                <th>Detail</th>
+              </tr>
+            </thead>
             <tbody>
               {sorted.map(r => (
                 <tr key={r.key}>
-                  <td><Company row={r} links={links} /></td>
+                  <td><Company row={r} links={links} reps={reps} /></td>
                   <td>{r.tenantIds.join(", ") || "—"}</td>
-                  <td className={styles.num}>{r.volume ? money(r.volume) : "—"}</td>
+                  {showVolume && <td className={styles.num}>{r.volume ? money(r.volume) : "—"}</td>}
+                  {showBilling && (
+                    <td className={`${styles.sub} ${styles.billingNote}`}>{r.billingNote ?? "No billing note on the deal"}</td>
+                  )}
                   <td className={styles.sub}>
                     {detail(r)}
                     {r.notes.map(n => <div key={n} className={styles.warn}>{n}</div>)}
@@ -227,9 +253,10 @@ function CompanyLink({ id, name }: { id: string; name: string }) {
     : <span className={styles.name}>{name}</span>;
 }
 
-function Company({ row, links }: { row: AccountRow; links: Record<string, string> }) {
+function Company({ row, links, reps }: { row: AccountRow; links: Record<string, string>; reps: Record<string, string> }) {
+  const rep = row.companyId ? reps[row.companyId] : undefined;
   const name = row.companyId && row.companyName
-    ? <CompanyLink id={row.companyId} name={row.companyName} />
+    ? <><CompanyLink id={row.companyId} name={row.companyName} />{rep && <span className={styles.rep}> · {rep}</span>}</>
     : <span className={styles.sub}>{row.aioBusinessName ? `${row.aioBusinessName} (no HubSpot company)` : "No company"}</span>;
   const editor = row.rowKind === "tenant"
     ? <LinkEditor kind="tenant" tenantId={row.tenantIds[0]} candidates={row.candidates} manual={row.tenantIds[0] in links} />
