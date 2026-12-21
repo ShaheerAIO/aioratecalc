@@ -1,7 +1,7 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { createProspectAction, openProspectFromDealAction } from "@/lib/actions/prospects";
 import ProductConfigurator, {
   type ConfiguredQuote,
@@ -84,6 +84,7 @@ const BLANK_PROCESSING: ProcessingInfo = {
 
 function NewProspectFlow() {
   const searchParams = useSearchParams();
+  const router = useRouter();
   // THE entry point. Every HubSpot deal carries an `easyob_link` pointing here
   // with its own id; the company is read OFF the deal, so there is no company
   // parameter to trust and no picker to disagree with it. A link that predates
@@ -185,6 +186,8 @@ function NewProspectFlow() {
   const [deal, setDeal]                     = useState<HubspotDeal | null>(null);
   const [hubspotCompany, setHubspotCompany] = useState<HubspotCompanyProfile | null>(null);
   const [dealNotice, setDealNotice]         = useState<string | null>(null);
+  // An existing account the notice is about, linked under it.
+  const [dealNoticeUrl, setDealNoticeUrl]   = useState<string | null>(null);
   const [dealLoading, setDealLoading]       = useState(false);
   const [prefill, setPrefill]               = useState<ProspectPrefill | null>(null);
   // Every contact on the deal's company, and which one this quote is for. A
@@ -267,9 +270,18 @@ function NewProspectFlow() {
     dealRequestRef.current = key;
     setDealLoading(true);
     setDealNotice(null);
+    setDealNoticeUrl(null);
     openProspectFromDealAction(key)
       .then(res => {
         if (dealRequestRef.current !== key) return;
+        // The deal already has an account: open it instead of a second quote.
+        // Loading stays on until the dashboard replaces this page.
+        if (!res.ok && res.redirectTo) {
+          setDealNotice(res.message);
+          dealRequestRef.current = null; // so .finally leaves the loading state on
+          router.replace(res.redirectTo);
+          return;
+        }
         if (!res.ok) {
           setDeal(null);
           setHubspotCompany(null);
@@ -277,6 +289,7 @@ function NewProspectFlow() {
           setSelectedContactId(null);
           applyPrefill(null);
           setDealNotice(res.message);
+          setDealNoticeUrl(res.accountUrl ?? null);
           return;
         }
         setDeal(res.deal);
@@ -290,7 +303,7 @@ function NewProspectFlow() {
         setDealNotice(e instanceof Error ? e.message : "Could not reach HubSpot");
       })
       .finally(() => { if (dealRequestRef.current === key) setDealLoading(false); });
-  }, [applyPrefill]);
+  }, [applyPrefill, router]);
 
   useEffect(() => {
     if (hubspotDealId) loadDeal(hubspotDealId);
@@ -310,6 +323,7 @@ function NewProspectFlow() {
     setContacts([]);
     setSelectedContactId(null);
     setDealNotice(null);
+    setDealNoticeUrl(null);
     setDealInput("");
     setDealLoading(false);
     applyPrefill(null);
@@ -1033,7 +1047,12 @@ function NewProspectFlow() {
           </div>
       </header>
 
-      {dealNotice && <div className={styles.error}>{dealNotice}</div>}
+      {dealNotice && (
+        <div className={styles.error}>
+          {dealNotice}
+          {dealNoticeUrl && <> <a href={dealNoticeUrl}>Open the account in EasyOB</a></>}
+        </div>
+      )}
 
       {/* A card, not a drawer (product owner, 2026-10-12). Folded away, the
           legal name — the one hard block on this page the rep alone can clear

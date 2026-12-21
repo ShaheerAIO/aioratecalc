@@ -783,6 +783,23 @@ export async function getDealById(dealIdOrUrl: string): Promise<HubspotDeal | nu
   return toHubspotDeal(data, dedupeCompanyIds(data.associations?.companies?.results));
 }
 
+/**
+ * A deleted deal, read from HubSpot's recycling bin (`archived=true`), so a
+ * 404 from `getDealById` can say "deleted on <date>" rather than just "not
+ * found". Null when HubSpot has no archived deal by that id either: deleted
+ * past the bin's 90 days, merged away, or never a deal at all.
+ */
+export async function getDeletedDeal(dealId: string): Promise<{ id: string; name: string; archivedAt: string | null } | null> {
+  const res = await fetchWithRetry(
+    `${BASE}/crm/v3/objects/deals/${encodeURIComponent(dealId)}?archived=true&properties=dealname`,
+    { headers: billingHeaders() }
+  );
+  if (res.status === 404) return null;
+  if (!res.ok) throw hubspotErr(`HubSpot deleted-deal ${dealId} fetch failed`, res.status, await res.text());
+  const data = await res.json() as { id: string; properties?: { dealname?: string | null }; archivedAt?: string };
+  return { id: data.id, name: data.properties?.dealname?.trim() || `deal ${data.id}`, archivedAt: data.archivedAt ?? null };
+}
+
 export type CreateDealInput = { name: string; companyId: string; amount?: number; stageId?: string };
 
 /**

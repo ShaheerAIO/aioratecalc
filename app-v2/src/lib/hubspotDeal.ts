@@ -13,7 +13,7 @@
 
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { merchantApplications } from "@/lib/db/schema";
+import { merchantApplications, users } from "@/lib/db/schema";
 import {
   getDealById, listDealsForCompany, createDeal, isAtOrPastClosedWon, type HubspotDeal,
 } from "@/lib/adapters/hubspot";
@@ -47,6 +47,45 @@ export async function findApplicationsByDealId(dealId: string): Promise<string[]
     .from(merchantApplications)
     .where(eq(merchantApplications.hubspotDealId, dealId));
   return rows.map(r => r.id);
+}
+
+/** An EasyOB account sitting on a HubSpot deal, with what a refusal needs to name it. */
+export type DealAccount = {
+  id: string;
+  name: string;
+  stage: string;
+  ownerUserId: string;
+  ownerName: string;
+  createdAt: string;
+};
+
+/**
+ * `findApplicationsByDealId` with the account's name, stage and rep — what the
+ * deal's EasyOB link needs to open the account, or to say whose it is.
+ * Unscoped on purpose: a rep clicking a deal another rep's account sits on
+ * must be told that, not shown a blank quote form.
+ */
+export async function findAccountsByDealId(dealId: string): Promise<DealAccount[]> {
+  const rows = await db
+    .select({
+      id: merchantApplications.id,
+      business: merchantApplications.business,
+      stage: merchantApplications.stage,
+      ownerUserId: merchantApplications.ownerUserId,
+      ownerName: users.name,
+      createdAt: merchantApplications.createdAt,
+    })
+    .from(merchantApplications)
+    .innerJoin(users, eq(users.id, merchantApplications.ownerUserId))
+    .where(eq(merchantApplications.hubspotDealId, dealId));
+  return rows.map(r => ({
+    id: r.id,
+    name: r.business?.dba?.trim() || r.business?.legalName?.trim() || r.id,
+    stage: r.stage,
+    ownerUserId: r.ownerUserId,
+    ownerName: r.ownerName,
+    createdAt: r.createdAt.toISOString(),
+  }));
 }
 
 /**

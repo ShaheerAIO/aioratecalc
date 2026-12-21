@@ -5,13 +5,17 @@ import { getEffectiveRole } from "@/lib/auth/getEffectiveRole";
 import { postgresStorage } from "@/lib/storage/postgresAdapter";
 import {
   listCompanyContacts, listDealContacts, mergeDealAndCompanyContacts, getCompanyProfile, getDealById,
+  getDeletedDeal, parseDealIdInput,
   type HubspotCompanyProfile, type HubspotContact, type HubspotDeal, type TenantCompany,
 } from "@/lib/adapters/hubspot";
 import { buildProspectPrefillForContact, initialContactChoice, type ProspectPrefill } from "@/lib/hubspotPrefill";
 import { listQuotableProductsAction } from "@/lib/actions/catalog";
 import { hasQuoteBasis } from "@/lib/leadQuote";
 import { resolveLeadLinkIssue } from "@/lib/customerLink";
-import { resolveDealForCompany, type DealChoice, type DealRefusalCode, type DealResolution } from "@/lib/hubspotDeal";
+import {
+  findAccountsByDealId, resolveDealForCompany,
+  type DealAccount, type DealChoice, type DealRefusalCode, type DealResolution,
+} from "@/lib/hubspotDeal";
 import { stripBlanks, validateOnboardingFields } from "@/lib/onboardingValidation";
 import type { StorageScope } from "@/lib/storage/storageInterface";
 import {
@@ -396,20 +400,147 @@ export type ProspectFromDeal =
       selectedContactId: string | null;
       prefill: ProspectPrefill | null;
     }
-  | { ok: false; code: DealRefusalCode | "no_company"; message: string };
+  | {
+      ok: false;
+      code: DealRefusalCode | "no_company" | "deal_deleted" | "existing_account" | "duplicate_accounts" | "not_your_account" | "storage_error";
+      message: string;
+      /** The account to send the browser to. Set only on `existing_account`. */
+      redirectTo?: string;
+      /** An account the message is about that this user can open, linked under it. */
+      accountUrl?: string;
+    };
+
+/** Where the dashboard opens one account. Admins and reps have different dashboards. */
+function accountUrl(accountId: string, role: string): string {
+  const id = encodeURIComponent(accountId);
+  return role === "admin" ? `/admin?view=accounts&account=${id}` : `/rep?account=${id}`;
+}
+
+/** "'Joe's Pizza' (Jane Rep's account, stage quote sent, created Dec 3, 2026)" */
+function describeAccount(a: DealAccount): string {
+  const created = new Date(a.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  return `'${a.name}' (${a.ownerName}'s account, stage ${a.stage.replace(/_/g, " ")}, created ${created})`;
+}
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
 
 export async function openProspectFromDealAction(dealIdOrUrl: string): Promise<ProspectFromDeal> {
   const effective = await getEffectiveRole();
   if (!effective) throw new Error("Not authenticated");
 
-  let deal: HubspotDeal | null;
-  try {
-    deal = await getDealById(dealIdOrUrl);
-  } catch (err) {
-    return { ok: false, code: "hubspot_error", message: err instanceof Error ? err.message : "Could not reach HubSpot" };
+  const dealId = parseDealIdInput(dealIdOrUrl);
+  if (!dealId) {
+    return {
+      ok: false,
+      code: "not_found",
+      message:
+        `'${dealIdOrUrl.trim()}' isn't a HubSpot deal id or deal link. Open the EasyOB Link on the deal in HubSpot, ` +
+        `or paste the deal's own URL (it ends in /record/0-3/<deal id>).`,
+    };
   }
-  if (!deal) {
-    return { ok: false, code: "not_found", message: `No HubSpot deal found for '${dealIdOrUrl}'.` };
+
+  // EasyOB first: a deal that already has an account opens that account
+  // rather than a blank quote form for a second one. Read before HubSpot so
+  // a deal deleted there can still name the account left pointing at it.
+  let accounts: DealAccount[];
+  try {
+    accounts = await findAccountsByDealId(dealId);
+  } catch (err) {
+    console.error("openProspectFromDealAction: account lookup failed", dealId, err);
+    return {
+      ok: false,
+      code: "storage_error",
+      message:
+        `EasyOB couldn't check whether HubSpot deal ${dealId} already has an account (database error: ${errorText(err)}). ` +
+        `Nothing was created. Reload the page to try again.`,
+    };
+  }
+
+  let deal: HubspotDeal | null;
+  let hubspotFailure: string | null = null;
+  try {
+    deal = await getDealById(dealId);
+  } catch (err) {
+    deal = null;
+    hubspotFailure = errorText(err);
+  }
+
+  // HubSpot positively has no live deal by this id.
+  if (!deal && !hubspotFailure) {
+    let deleted: Awaited<ReturnType<typeof getDeletedDeal>> = null;
+    try {
+      deleted = await getDeletedDeal(dealId);
+    } catch (err) {
+      console.error("openProspectFromDealAction: deleted-deal lookup failed", dealId, err);
+    }
+    const what = deleted
+      ? `HubSpot deal ${dealId} ('${deleted.name}') was deleted` +
+        (deleted.archivedAt ? ` on ${new Date(deleted.archivedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}` : "") +
+        `. HubSpot keeps deleted deals restorable for 90 days.`
+      : `HubSpot has no deal ${dealId}, not even a deleted one. It was deleted more than 90 days ago, merged into another deal, or the link is wrong.`;
+
+    if (accounts.length === 0) {
+      return {
+        ok: false,
+        code: "not_found",
+        message: `${what} No EasyOB account uses this deal either. Start the quote from the merchant's current deal in HubSpot.`,
+      };
+    }
+    const mine = accounts.find(a => effective.role === "admin" || a.ownerUserId === effective.userId);
+    return {
+      ok: false,
+      code: "deal_deleted",
+      message:
+        `${what} EasyOB still has ${accounts.length === 1 ? "an account" : `${accounts.length} accounts`} on it: ` +
+        `${accounts.map(describeAccount).join("; ")}. Until the account is on a live deal, its quote, billing and ` +
+        `handoff notes can't sync to HubSpot. ` +
+        (deleted
+          ? `Restore the deal in HubSpot and this link will open the account again.`
+          : `If the deal was merged, open the surviving deal in HubSpot; otherwise ask an admin to move the account onto a new deal.`),
+      accountUrl: mine ? accountUrl(mine.id, effective.role) : undefined,
+    };
+  }
+
+  if (accounts.length > 1) {
+    return {
+      ok: false,
+      code: "duplicate_accounts",
+      message:
+        `HubSpot deal ${dealId}${deal ? ` ('${deal.name}')` : ""} is attached to ${accounts.length} EasyOB accounts, and one deal ` +
+        `should only ever back one: ${accounts.map(describeAccount).join("; ")}. Ask an admin to delete or re-link the duplicate.`,
+    };
+  }
+
+  if (accounts.length === 1) {
+    const account = accounts[0];
+    if (effective.role !== "admin" && account.ownerUserId !== effective.userId) {
+      return {
+        ok: false,
+        code: "not_your_account",
+        message:
+          `HubSpot deal ${dealId}${deal ? ` ('${deal.name}')` : ""} already has an EasyOB account, ${describeAccount(account)}. ` +
+          `Reps only see their own accounts, so it won't open for you. If this merchant is yours now, ask an admin to reassign it to you.`,
+      };
+    }
+    // Opens even if HubSpot didn't answer: the account is in EasyOB either way.
+    return {
+      ok: false,
+      code: "existing_account",
+      message: `This deal already has an EasyOB account, ${describeAccount(account)}. Opening it…`,
+      redirectTo: accountUrl(account.id, effective.role),
+    };
+  }
+
+  if (hubspotFailure || !deal) {
+    return {
+      ok: false,
+      code: "hubspot_error",
+      message:
+        `HubSpot didn't answer when EasyOB asked for deal ${dealId}: ${hubspotFailure ?? "no response"}. ` +
+        `No EasyOB account uses this deal yet, and nothing was created. Reload the page to try again.`,
+    };
   }
 
   // `dedupeCompanyIds` has already collapsed the labeled and unlabeled rows
@@ -460,7 +591,13 @@ export async function openProspectFromDealAction(dealIdOrUrl: string): Promise<P
       prefill: buildProspectPrefillForContact(company, contacts, selectedContactId),
     };
   } catch (err) {
-    return { ok: false, code: "hubspot_error", message: err instanceof Error ? err.message : "Could not reach HubSpot" };
+    return {
+      ok: false,
+      code: "hubspot_error",
+      message:
+        `Deal '${deal.name}' was found, but HubSpot failed while EasyOB read its company ${companyId} and contacts: ` +
+        `${errorText(err)}. Nothing was created. Reload the page to try again.`,
+    };
   }
 }
 

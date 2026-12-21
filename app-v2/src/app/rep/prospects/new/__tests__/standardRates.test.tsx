@@ -22,7 +22,9 @@ const { createProspectAction, openProspectFromDealAction, getSuggestedRatesActio
   getSuggestedRatesAction: vi.fn(),
 }));
 
-vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams("hubspotDealId=deal-1") }));
+// Stable, like the real one: a new object per render would re-run the deal load forever.
+const ROUTER = { replace: () => {} };
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams("hubspotDealId=deal-1"), useRouter: () => ROUTER }));
 vi.mock("@/lib/actions/prospects", () => ({ createProspectAction, openProspectFromDealAction }));
 // The handoff survey popup after a send renders for real; its actions import the DB.
 vi.mock("@/lib/actions/handoffSurvey", () => ({
