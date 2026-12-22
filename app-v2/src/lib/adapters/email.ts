@@ -491,6 +491,34 @@ export async function sendFoodbuyEnrollmentEmail(args: {
 
 const STAFF_FOOTER = "Sent by EasyOB to AIO staff. This is an internal notification.";
 
+export async function sendQuoteApprovalRequestEmail(input: {
+  to: string;
+  merchantName: string;
+  repName: string;
+  reasons: string[];
+  url: string;
+  ticketUrl: string | null;
+}): Promise<SendMagicLinkResult> {
+  const merchant = input.merchantName.trim() || "A merchant";
+  return send(
+    input.to,
+    `Approval needed: ${merchant} quote`,
+    render({
+      preheader: `${input.repName} needs a quote approved for ${merchant}.`,
+      heading: `Approval needed: ${merchant}`,
+      body: [
+        `${input.repName} asked to approve a quote outside AIO's limits:`,
+        ...input.reasons.map(r => `• ${r}`),
+        ...(input.ticketUrl ? [`HubSpot ticket: ${input.ticketUrl}`] : []),
+      ],
+      cta: "Review & approve",
+      url: input.url,
+      footer: STAFF_FOOTER,
+    }),
+    input.url
+  );
+}
+
 export async function sendQuoteApprovedEmail(input: {
   to: string;
   merchantName: string;

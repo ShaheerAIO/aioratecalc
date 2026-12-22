@@ -281,6 +281,13 @@
       "when": 1793005000000,
       "tag": "0039_quote_limit_visibility",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1793006000000,
+      "tag": "0040_approval_ticket_policy",
+      "breakpoints": true
     }
   ]
 }

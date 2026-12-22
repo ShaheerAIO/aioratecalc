@@ -26,18 +26,22 @@ const resolveSender = vi.fn();
 const moveDealToQuoteSentAtSend = vi.fn();
 const getApplication = vi.fn();
 const createApprovalTicket = vi.fn();
+const getOwnerById = vi.fn();
+const sendQuoteApprovalRequestEmail = vi.fn();
+const getApprovalTicketPolicy = vi.fn();
 
 vi.mock("@/lib/auth/getEffectiveRole", () => ({ getEffectiveRole }));
+vi.mock("@/lib/approvalTicketPolicy", () => ({ getApprovalTicketPolicy }));
 vi.mock("@/lib/storage/postgresAdapter", () => ({ postgresStorage: { saveApplication, getApplication } }));
 vi.mock("@/lib/adapters/hubspot", () => ({
   getCompanyProfile, listCompanyContacts, updateCompanyMerchantDetails,
   ensureQuoteContact, getContactById, updateContactDetails, moveDealToQuoteSentAtSend,
-  createApprovalTicket, closeApprovalTicket: vi.fn(),
+  createApprovalTicket, closeApprovalTicket: vi.fn(), getOwnerById,
 }));
 // The Company & Deal picker's resolution service — mocked so the real module
 // (which pulls in the server-only db client) is never loaded here.
 vi.mock("@/lib/hubspotDeal", () => ({ resolveDealForCompany }));
-vi.mock("@/lib/adapters/email", () => ({ sendLeadLinkEmail }));
+vi.mock("@/lib/adapters/email", () => ({ sendLeadLinkEmail, sendQuoteApprovalRequestEmail }));
 vi.mock("@/lib/adapters/sms", () => ({ sendLeadLinkSms }));
 vi.mock("@/lib/actions/catalog", () => ({ listQuotableProductsAction }));
 // The publish-at-send orchestrator (10/13) — mocked so the real module (which
@@ -152,6 +156,9 @@ beforeEach(() => {
   resolveSender.mockResolvedValue({ ok: false, code: "no_rep_email" });
   moveDealToQuoteSentAtSend.mockResolvedValue(true);
   createApprovalTicket.mockResolvedValue("ticket-9");
+  getApprovalTicketPolicy.mockResolvedValue({ pipelineId: "pipeline-1", ownerId: "owner-1", notifyOwnerIds: [] });
+  getOwnerById.mockImplementation(async (id: string) => ({ id, email: `${id}@aioapp.com`, firstName: null, lastName: null }));
+  sendQuoteApprovalRequestEmail.mockResolvedValue({ sent: true });
 });
 
 describe("createProspectAction — hard blocks", () => {
@@ -321,6 +328,19 @@ describe("createProspectAction — overrides wait for an admin", () => {
     expect(ticket.companyId).toBe(COMPANY_ID);
     expect(ticket.content).toContain("Name rep-1");
     expect(ticket.content).toContain(`http://localhost:3000/admin?view=accounts&account=${saved.id}`);
+    expect(ticket).toMatchObject({ pipelineId: "pipeline-1", ownerId: "owner-1" });
+    expect(sendQuoteApprovalRequestEmail).not.toHaveBeenCalled();
+  });
+
+  it("emails everyone on the policy's notify list, even when the ticket can't be opened", async () => {
+    getApprovalTicketPolicy.mockResolvedValue({ pipelineId: "pipeline-1", ownerId: "owner-1", notifyOwnerIds: ["owner-2", "owner-3"] });
+    createApprovalTicket.mockRejectedValue(new Error("MISSING_SCOPES"));
+    const result = await createProspectAction(baseInput({ quoteConfig: BASIS, quoteRates: RATES(0.005) }));
+    expect(result.quoteStatus).toBe("pending_approval");
+    expect(sendQuoteApprovalRequestEmail.mock.calls.map(c => c[0].to).sort()).toEqual(["owner-2@aioapp.com", "owner-3@aioapp.com"]);
+    expect(sendQuoteApprovalRequestEmail.mock.calls[0][0]).toMatchObject({
+      repName: "Name rep-1", ticketUrl: null, url: `http://localhost:3000/admin?view=accounts&account=${result.id}`,
+    });
   });
 
   it("never names the margin floor in an override a rep (or the ticket) reads", async () => {

@@ -162,6 +162,11 @@ export function hubspotCompanyUrl(companyId: string, portalId: string | undefine
   return hubspotRecordUrl(portalId, "0-2", companyId);
 }
 
+// Tickets are the built-in "0-5".
+export function hubspotTicketUrl(ticketId: string, portalId: string | undefined): string | null {
+  return hubspotRecordUrl(portalId, "0-5", ticketId);
+}
+
 // ── Subscription status colour ──────────────────────────────────────────────
 
 // `paused` / `canceled` / `unpaid` / `past_due` are the NORMAL case here (35 of

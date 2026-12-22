@@ -48,6 +48,9 @@ vi.mock("@/lib/marginReqsLoader", () => ({
   loadMarginReqs: vi.fn(async () => (await import("@/lib/pricing")).MARGIN_REQS),
 }));
 vi.mock("@/lib/staff", () => ({ getStaffRecipient: vi.fn(async (id: string) => ({ id, email: `${id}@aioapp.com`, name: id })) }));
+vi.mock("@/lib/approvalTicketPolicy", () => ({
+  getApprovalTicketPolicy: async () => ({ pipelineId: "pipeline-1", ownerId: null, notifyOwnerIds: [] }),
+}));
 
 const { createProspectAction, saveQuoteConfigurationAction } = await import("@/lib/actions/prospects");
 

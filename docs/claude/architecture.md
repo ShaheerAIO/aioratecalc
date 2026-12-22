@@ -85,6 +85,8 @@ app-v2/src/
                                  stored under). No DB, no "use server"
   lib/quoteEvaluation.ts     ← server-only, deliberately NOT "use server" (its exports take a whole application):
                                  `evaluateQuoteOverrides`, `quoteFingerprint`, `approvalCovers`, `appBaseUrl`
+  lib/approvalTicketPolicy.ts ← server-only: `getApprovalTicketPolicy` (approval ticket pipeline / owner / notify list,
+                                 edited at /admin/settings/approval-tickets via actions/approvalTickets.ts). See hubspot-billing.md
   lib/staff.ts               ← server-only: `getStaffRecipient` (the rep on the approval ticket and the approved email)
   lib/adapters/
     aioDashboard.ts           ← THE way a merchant gets an Adyen account. createAioBusiness()

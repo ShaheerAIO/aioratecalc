@@ -920,28 +920,52 @@ export async function associateDealToCompany(dealId: string, companyId: string):
 // A rep's over-limit quote opens a ticket on the merchant's company instead of
 // emailing every admin; approving it in EasyOB closes the ticket. Needs the
 // `tickets` scope on the general private app (HUBSPOT_PRIVATE_APP_TOKEN).
-// They go in the "Sales" ticket pipeline (product owner, 2026-11-09; the
-// portal's first pipeline is the customer Support queue): new tickets in its
-// first stage, and closing moves them to the stage HubSpot marks CLOSED, so
-// only the pipeline id is pinned.
-const APPROVAL_TICKET_PIPELINE_ID = "1833774813";
+// The pipeline and owner come from approval_ticket_policy (2026-12-22; until
+// then every ticket went unowned into the Sales pipeline and nobody saw it).
+// New tickets go in the pipeline's first stage, and closing moves a ticket to
+// the stage HubSpot marks CLOSED in whatever pipeline it is in NOW, so a
+// ticket opened before the setting changed still closes.
 
-type TicketPipeline = { openStageId: string; closedStageId: string | null; pipelineId: string };
+type TicketPipeline = {
+  pipelineId: string;
+  label: string;
+  openStageId: string;
+  closedStageId: string | null;
+};
 
-async function ticketPipeline(): Promise<TicketPipeline> {
-  const res = await fetchWithRetry(`${BASE}/crm/v3/pipelines/tickets/${APPROVAL_TICKET_PIPELINE_ID}`, { headers: headers() });
-  if (!res.ok) throw hubspotErr("HubSpot ticket pipeline read failed", res.status, await res.text());
-  const pipeline = (await res.json()) as {
-    id: string;
-    stages?: Array<{ id: string; displayOrder: number; metadata?: { ticketState?: string } }>;
-  };
-  const stages = [...(pipeline.stages ?? [])].sort((a, b) => a.displayOrder - b.displayOrder);
-  if (!stages.length) throw new Error("HubSpot's Sales ticket pipeline has no stages");
+function toTicketPipeline(p: {
+  id: string;
+  label?: string;
+  stages?: Array<{ id: string; displayOrder: number; metadata?: { ticketState?: string } }>;
+}): TicketPipeline | null {
+  const stages = [...(p.stages ?? [])].sort((a, b) => a.displayOrder - b.displayOrder);
+  if (!stages.length) return null;
   return {
-    pipelineId: pipeline.id,
+    pipelineId: String(p.id),
+    label: p.label ?? String(p.id),
     openStageId: stages[0].id,
     closedStageId: stages.find(s => s.metadata?.ticketState === "CLOSED")?.id ?? null,
   };
+}
+
+async function ticketPipeline(pipelineId: string): Promise<TicketPipeline> {
+  const res = await fetchWithRetry(`${BASE}/crm/v3/pipelines/tickets/${encodeURIComponent(pipelineId)}`, { headers: headers() });
+  if (!res.ok) throw hubspotErr(`HubSpot ticket pipeline ${pipelineId} read failed`, res.status, await res.text());
+  const pipeline = toTicketPipeline(await res.json());
+  if (!pipeline) throw new Error(`HubSpot ticket pipeline ${pipelineId} has no stages`);
+  return pipeline;
+}
+
+/** Every unarchived ticket pipeline that has stages, in HubSpot's order. */
+export async function listTicketPipelines(): Promise<Array<{ id: string; label: string }>> {
+  const res = await fetchWithRetry(`${BASE}/crm/v3/pipelines/tickets`, { headers: headers() });
+  if (!res.ok) throw hubspotErr("HubSpot ticket pipeline list failed", res.status, await res.text());
+  const data = (await res.json()) as { results?: Array<Parameters<typeof toTicketPipeline>[0] & { archived?: boolean }> };
+  return (data.results ?? [])
+    .filter(p => !p.archived)
+    .map(toTicketPipeline)
+    .filter((p): p is TicketPipeline => p !== null)
+    .map(p => ({ id: p.pipelineId, label: p.label }));
 }
 
 /** Opens a ticket, attached to the company when there is one. Returns its id. */
@@ -949,8 +973,10 @@ export async function createApprovalTicket(input: {
   subject: string;
   content: string;
   companyId: string | null;
+  pipelineId: string;
+  ownerId: string | null;
 }): Promise<string> {
-  const pipeline = await ticketPipeline();
+  const pipeline = await ticketPipeline(input.pipelineId);
   const res = await fetchWithRetry(`${BASE}/crm/v3/objects/tickets`, {
     method: "POST",
     headers: headers(),
@@ -960,6 +986,7 @@ export async function createApprovalTicket(input: {
         content: input.content,
         hs_pipeline: pipeline.pipelineId,
         hs_pipeline_stage: pipeline.openStageId,
+        ...(input.ownerId ? { hubspot_owner_id: input.ownerId } : {}),
       },
     }),
   });
@@ -978,10 +1005,17 @@ export async function createApprovalTicket(input: {
   return ticketId;
 }
 
-/** Moves a ticket to its pipeline's closed stage. */
+/** Moves a ticket to the closed stage of the pipeline it is in. */
 export async function closeApprovalTicket(ticketId: string): Promise<void> {
-  const { closedStageId } = await ticketPipeline();
-  if (!closedStageId) throw new Error("HubSpot's Sales ticket pipeline has no closed stage");
+  const current = await fetchWithRetry(
+    `${BASE}/crm/v3/objects/tickets/${encodeURIComponent(ticketId)}?properties=hs_pipeline`,
+    { headers: headers() }
+  );
+  if (!current.ok) throw hubspotErr(`HubSpot ticket ${ticketId} read failed`, current.status, await current.text());
+  const pipelineId = ((await current.json()) as { properties?: { hs_pipeline?: string | null } }).properties?.hs_pipeline;
+  if (!pipelineId) throw new Error(`HubSpot ticket ${ticketId} has no pipeline`);
+  const { closedStageId } = await ticketPipeline(pipelineId);
+  if (!closedStageId) throw new Error(`HubSpot ticket pipeline ${pipelineId} has no closed stage`);
   const res = await fetchWithRetry(`${BASE}/crm/v3/objects/tickets/${ticketId}`, {
     method: "PATCH",
     headers: headers(),
@@ -3805,6 +3839,26 @@ export async function batchReadLineItems(ids: string[], properties: string[]): P
     const data = await res.json() as { results?: HubspotObject[] };
     for (const r of data.results ?? []) out.push({ id: String(r.id), properties: r.properties ?? {} });
   }
+  return out;
+}
+
+/** The portal's active owners: the people a ticket can be assigned to now. */
+export async function listActiveOwners(): Promise<HubspotOwner[]> {
+  const out: HubspotOwner[] = [];
+  let after: string | undefined;
+  do {
+    const params = new URLSearchParams({ limit: "500", ...(after ? { after } : {}) });
+    const res = await fetchWithRetry(`${BASE}/crm/v3/owners/?${params}`, { headers: billingHeaders() });
+    if (!res.ok) throw hubspotErr("HubSpot owner list failed", res.status, await res.text());
+    const data = await res.json() as {
+      results?: Array<{ id: string | number; email?: string | null; firstName?: string | null; lastName?: string | null }>;
+      paging?: { next?: { after?: string } };
+    };
+    for (const o of data.results ?? []) {
+      out.push({ id: String(o.id), email: clean(o.email) ?? "", firstName: clean(o.firstName), lastName: clean(o.lastName) });
+    }
+    after = data.paging?.next?.after;
+  } while (after);
   return out;
 }
 

@@ -67,6 +67,9 @@ vi.mock("@/lib/marginReqsLoader", () => ({
   loadMarginReqs: vi.fn(async () => (await import("@/lib/pricing")).MARGIN_REQS),
 }));
 vi.mock("@/lib/staff", () => ({ getStaffRecipient }));
+vi.mock("@/lib/approvalTicketPolicy", () => ({
+  getApprovalTicketPolicy: async () => ({ pipelineId: "pipeline-1", ownerId: null, notifyOwnerIds: [] }),
+}));
 const FLAT_RATE_CARD = {
   cardPresentBps: Array.from({ length: 9 }, () => Array.from({ length: 9 }, () => 249)),
   cardNotPresentBps: 249,

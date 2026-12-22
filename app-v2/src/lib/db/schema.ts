@@ -211,6 +211,20 @@ export const foodbuyPolicy = pgTable("foodbuy_policy", {
   isActive: boolean("is_active").notNull().default(true),
 });
 
+// Where a rep's quote-approval request lands in HubSpot (2026-12-22): the
+// ticket pipeline, the ticket's owner, and the HubSpot owners EasyOB also
+// emails. Set from /admin/settings/approval-tickets. Single active row,
+// admin-owned. NULL owner = an unowned ticket; NULL pipeline = the code default.
+export const approvalTicketPolicy = pgTable("approval_ticket_policy", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  pipelineId: text("pipeline_id"),
+  ownerId: text("owner_id"),
+  notifyOwnerIds: jsonb("notify_owner_ids").$type<string[]>(),
+  updatedByUserId: uuid("updated_by_user_id").references(() => users.id),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  isActive: boolean("is_active").notNull().default(true),
+});
+
 // Replaces localStorage "clearrate:settings" / "clearrate:adyen_config".
 export const appSettings = pgTable("app_settings", {
   id: uuid("id").primaryKey().defaultRandom(),

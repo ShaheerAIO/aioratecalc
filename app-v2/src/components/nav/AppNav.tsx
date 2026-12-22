@@ -86,6 +86,7 @@ export function AppNav({ role, userName }: { role: NavRole; userName?: string })
                   only the editors are gone. */}
               <MenuLink href="/admin/settings/rate-matrix" pathname={pathname}>Rate matrix</MenuLink>
               <MenuLink href="/admin/settings/quote-limits" pathname={pathname}>Quote limits</MenuLink>
+              <MenuLink href="/admin/settings/approval-tickets" pathname={pathname}>Approval tickets</MenuLink>
               <MenuLink href="/admin/users" pathname={pathname}>Users</MenuLink>
             </NavDropdown>
             <NavDropdown

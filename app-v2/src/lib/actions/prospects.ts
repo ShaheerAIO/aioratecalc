@@ -19,11 +19,13 @@ import {
 import { stripBlanks, validateOnboardingFields } from "@/lib/onboardingValidation";
 import type { StorageScope } from "@/lib/storage/storageInterface";
 import {
-  sendLeadLinkEmail, type ReplyToRep, type SendMagicLinkResult,
+  sendLeadLinkEmail, sendQuoteApprovalRequestEmail, type ReplyToRep, type SendMagicLinkResult,
 } from "@/lib/adapters/email";
+import { getApprovalTicketPolicy } from "@/lib/approvalTicketPolicy";
+import { hubspotTicketUrl } from "@/lib/billingView";
 import { sendLeadLinkSms, type SendSmsResult } from "@/lib/adapters/sms";
 import {
-  closeApprovalTicket, createApprovalTicket, deleteQuoteLineItem, ensureQuoteContact, getContactById, getQuoteSnapshot, moveDealToQuoteSentAtSend,
+  closeApprovalTicket, createApprovalTicket, deleteQuoteLineItem, ensureQuoteContact, getContactById, getOwnerById, getQuoteSnapshot, moveDealToQuoteSentAtSend,
   setDealBillingNotes, updateCompanyMerchantDetails, updateContactDetails, type ContactDetailsPatch,
 } from "@/lib/adapters/hubspot";
 import { resolveSender } from "@/lib/billing/publishBillingQuote";
@@ -716,9 +718,11 @@ function carriedApproval(
  * Open a HubSpot ticket on the merchant's company saying this quote needs an
  * admin's approval (2026-11-09: replaced the email to every admin), and save
  * its id onto `app.quoteApproval` so approving can close it. Company only,
- * never a deal: a draft has no deal until it is sent. Best-effort: a failure
- * is logged and returns null, never thrown — the row is already saved as
- * `pending_approval`, and the admin dashboard lists it either way.
+ * never a deal: a draft has no deal until it is sent. The pipeline, the
+ * ticket's owner and who else is emailed come from approval_ticket_policy
+ * (2026-12-22). Best-effort: a failure is logged and returns null, never
+ * thrown — the row is already saved as `pending_approval`, and the admin
+ * dashboard lists it either way. The emails go out even when the ticket fails.
  */
 async function openApprovalTicket(
   scope: StorageScope,
@@ -726,26 +730,50 @@ async function openApprovalTicket(
   overrides: QuoteOverride[],
   requestedByUserId: string
 ): Promise<string | null> {
+  const [policy, rep] = await Promise.all([
+    getApprovalTicketPolicy(),
+    getStaffRecipient(requestedByUserId).catch(() => null),
+  ]);
+  const repName = rep?.name || rep?.email || "A rep";
+  const merchantName = app.business?.dba || app.business?.legalName || app.analysis?.merchantName || app.id;
+  const reviewUrl = `${appBaseUrl()}/admin?view=accounts&account=${encodeURIComponent(app.id)}`;
+
+  let ticketId: string | null = null;
   try {
-    const rep = await getStaffRecipient(requestedByUserId);
-    const merchantName = app.business?.dba || app.business?.legalName || app.analysis?.merchantName || app.id;
-    const ticketId = await createApprovalTicket({
+    ticketId = await createApprovalTicket({
       subject: `Quote approval: ${merchantName}`,
       content: [
-        `${rep?.name || rep?.email || "A rep"} asked to approve a quote outside AIO's limits:`,
+        `${repName} asked to approve a quote outside AIO's limits:`,
         ...overrides.map(o => `- ${o.message}`),
         "",
-        `Review & approve: ${appBaseUrl()}/admin?view=accounts&account=${encodeURIComponent(app.id)}`,
+        `Review & approve: ${reviewUrl}`,
       ].join("\n"),
       companyId: app.tenantLink?.hubspotCompanyId ?? null,
+      pipelineId: policy.pipelineId,
+      ownerId: policy.ownerId,
     });
     app.quoteApproval = { ...app.quoteApproval!, ticketId };
     await postgresStorage.saveApplication(scope, app);
-    return ticketId;
   } catch (err) {
     console.error("quote approval ticket failed", app.id, err);
-    return null;
   }
+
+  const ticketUrl = ticketId
+    ? hubspotTicketUrl(ticketId, process.env.NEXT_PUBLIC_HUBSPOT_PORTAL_ID || "244508708")
+    : null;
+  await Promise.all(policy.notifyOwnerIds.map(async ownerId => {
+    try {
+      const owner = await getOwnerById(ownerId);
+      if (!owner?.email) return;
+      await sendQuoteApprovalRequestEmail({
+        to: owner.email, merchantName, repName, url: reviewUrl, ticketUrl,
+        reasons: overrides.map(o => o.message),
+      });
+    } catch (err) {
+      console.error("quote approval request email failed", app.id, ownerId, err);
+    }
+  }));
+  return ticketId;
 }
 
 /**
