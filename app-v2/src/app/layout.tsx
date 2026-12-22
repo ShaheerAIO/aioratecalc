@@ -5,7 +5,7 @@ import { DEBUG_ROLE_COOKIE, isDebugRoleSwitchEnabled, parseDebugRole } from "@/l
 import RoleSwitcher from "@/components/dev/RoleSwitcher";
 
 export const metadata: Metadata = {
-  title: "ClearRate — AIO Proposal Engine",
+  title: "AIO EasyOB",
   description: "AIO payment processing proposal and onboarding tool",
 };
 
