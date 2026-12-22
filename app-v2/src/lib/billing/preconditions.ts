@@ -108,6 +108,8 @@ export type CanPublishInput = {
    * unamendable document. A product absent from the map uses the global.
    */
   discountCaps?: Record<string, number>;
+  /** Products a rep may never discount, in force NOW (`nonDiscountableOf`). Absent → the defaults in code. */
+  nonDiscountable?: readonly string[];
   /**
    * The admin billing-delay ceiling in force NOW. Optional, defaulting to the
    * module constant, for the same reason and with the same hazard as the
@@ -168,7 +170,7 @@ function approvedOverrides(
 export function canPublishBillingQuote(input: CanPublishInput): CanPublishResult {
   const {
     app, catalog, sender, signerEmail, templateId, templateActive,
-    maxDiscountPercent, maxBillingDelayDays, discountCaps, unitCaps,
+    maxDiscountPercent, maxBillingDelayDays, discountCaps, unitCaps, nonDiscountable,
   } = input;
 
   // 1. Already published — short-circuit before anything else. This is the
@@ -274,7 +276,7 @@ export function canPublishBillingQuote(input: CanPublishInput): CanPublishResult
   //     approvable and always refuse.
   const isApproved = approvedOverrides(app, lines);
   const overCap: QuoteOverride[] = [];
-  for (const message of adjustmentBlockers(lines, maxDiscountPercent, maxBillingDelayDays, discountCaps ?? {}, null, overCap)) {
+  for (const message of adjustmentBlockers(lines, maxDiscountPercent, maxBillingDelayDays, discountCaps ?? {}, null, overCap, nonDiscountable)) {
     add("discount_over_policy", message);
   }
   for (const override of overCap) {

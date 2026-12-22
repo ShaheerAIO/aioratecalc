@@ -118,6 +118,13 @@ export const quoteLimitPolicy = pgTable("quote_limit_policy", {
   // cap — see TABLET_PRODUCT_IDS in quoting.ts for why it is neither a
   // deletion nor a refusal. Default false: nobody sells them today.
   showTablets: boolean("show_tablets").notNull().default(false),
+  // Migration 0039 (2026-12-21): the picker visibility and "can't be
+  // discounted" lists, moved out of code so an admin edits them at
+  // /admin/settings/quote-limits. NULL = never saved: the defaults in
+  // quoting.ts apply (`hiddenProductsOf` / `nonDiscountableOf`), so an
+  // empty list stays a real answer ("nothing hidden").
+  hiddenProducts: jsonb("hidden_products").$type<Record<string, string[]>>(),
+  nonDiscountable: jsonb("non_discountable").$type<string[]>(),
   updatedByUserId: uuid("updated_by_user_id").references(() => users.id),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   isActive: boolean("is_active").notNull().default(true),

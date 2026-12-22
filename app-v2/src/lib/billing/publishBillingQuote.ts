@@ -56,6 +56,7 @@ import {
   DEFAULT_MAX_APPROVED_DELAY_DAYS,
   DEFAULT_MAX_DISCOUNT_PERCENT,
   marketingPlatformDescription,
+  nonDiscountableOf,
   PLATFORM_PRODUCTS,
   PROCESSING_DISCLOSURE_PRODUCT,
   processesCardNotPresentOnly,
@@ -394,6 +395,7 @@ export async function buildAndPublishBillingQuote(
   let maxBillingDelayDays = DEFAULT_MAX_APPROVED_DELAY_DAYS;
   let discountCaps: Record<string, number> = {};
   let unitCaps: Record<string, number> = {};
+  let nonDiscountable: readonly string[] | undefined;
   try {
     // listProducts() rather than listQuotableProductsAction(): that action
     // requires a rep/admin session and the trigger here is an unauthenticated
@@ -412,6 +414,7 @@ export async function buildAndPublishBillingQuote(
     maxBillingDelayDays = limits.maxBillingDelayDays;
     discountCaps = limits.discountCaps;
     unitCaps = limits.unitCaps;
+    nonDiscountable = nonDiscountableOf(limits);
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err);
     await persistSyncError(app.id, ids, `preflight failed: could not load the catalog, sender or template policy: ${detail}`);
@@ -430,6 +433,7 @@ export async function buildAndPublishBillingQuote(
     maxBillingDelayDays,
     discountCaps,
     unitCaps,
+    nonDiscountable,
   });
   if (!decision.ok) {
     if (decision.alreadyPublished) return { status: "skipped", reason: "already_published" };

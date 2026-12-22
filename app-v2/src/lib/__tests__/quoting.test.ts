@@ -28,6 +28,9 @@ import {
   groupProducts,
   isAllowedForQuoteType,
   isHiddenPick,
+  defaultHiddenProducts,
+  hiddenProductsOf,
+  TABLET_PRODUCT_IDS,
   isPickable,
   isProcessingQuote,
   adjustmentsFromQuoteLines,
@@ -1841,5 +1844,25 @@ describe("a line removed from hardware commissions needs admin approval (2026-12
       "all_in_one", [line("POS Unit", 1)], [], CATALOG, { [id()]: { excludeFromHardwareCommission: true } }, 100
     );
     expect(overrides[0].message).not.toMatch(/\$|\d/);
+  });
+});
+
+// 2026-12-21: picker visibility is admin-set; until saved, the code lists apply.
+describe("hiddenProductsOf", () => {
+  it("defaults to exactly what isHiddenPick and the tablet switch hid", () => {
+    const hidden = defaultHiddenProducts(false);
+    const ids = new Set([...Object.keys(hidden), "260674226888", "333275576048", ...TABLET_PRODUCT_IDS]);
+    for (const id of ids) {
+      for (const { id: plan } of QUOTE_TYPES) {
+        const was = isHiddenPick(id, plan) || TABLET_PRODUCT_IDS.includes(id);
+        expect((hidden[id] ?? []).includes(plan), `${id} on ${plan}`).toBe(was);
+      }
+    }
+    expect(defaultHiddenProducts(true)[TABLET_PRODUCT_IDS[0]]).toBeUndefined();
+  });
+
+  it("uses the admin's saved visibility, even an empty one", () => {
+    expect(hiddenProductsOf({ showTablets: false, hiddenProducts: {} })).toEqual({});
+    expect(hiddenProductsOf({ showTablets: false, hiddenProducts: null })).toEqual(defaultHiddenProducts(false));
   });
 });

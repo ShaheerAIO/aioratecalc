@@ -11,10 +11,10 @@ import {
 } from "@/lib/pricing";
 import {
   DEFAULT_MAX_APPROVED_DELAY_DAYS, DEFAULT_MAX_DISCOUNT_PERCENT, DEFAULT_SHOW_TABLETS,
-  DEFAULT_UNIT_CAPS, MAX_BILLING_DELAY_DAYS, type QuoteLimits,
+  DEFAULT_UNIT_CAPS, MAX_BILLING_DELAY_DAYS, QUOTE_TYPES, type HiddenProducts, type QuoteLimits,
 } from "@/lib/quoting";
 import { DEFAULT_HARDWARE_COMMISSION_POLICY, type HardwareCommissionPolicy } from "@/lib/commission";
-import type { StatementAnalysis, ProcessorTier, QuoteConfig, QuoteRates } from "@/types/merchant";
+import type { StatementAnalysis, ProcessorTier, QuoteConfig, QuoteRates, QuoteType } from "@/types/merchant";
 
 const DEFAULT_PADDING: PaddingConfig = { paddingAdyenCostHide: true };
 
@@ -53,9 +53,23 @@ export async function getMaxDiscountPercent(): Promise<number> {
   return row?.maxDiscountPercent ?? DEFAULT_MAX_DISCOUNT_PERCENT;
 }
 
-// No editor: the global cap is only the FALLBACK for a product with no cap of
-// its own, and the per-product caps at /admin/settings/quote-limits replaced
-// the standalone input (2026-10-21). The stored value is left as it was.
+/**
+ * Set the fallback discount cap (2026-12-21: editable again, at the top of
+ * /admin/settings/quote-limits). Admin only. Writes the active margin_policy
+ * row; with no row there is nothing to write to, and the default stands.
+ */
+export async function updateMaxDiscountPercentAction(percent: number): Promise<void> {
+  const effective = await getEffectiveRole();
+  if (!effective || effective.role !== "admin") throw new Error("Admin only");
+  if (!Number.isInteger(percent) || percent < 0 || percent > 100) {
+    throw new Error("The default discount limit has to be a whole percentage between 0 and 100.");
+  }
+  const updated = await db.update(marginPolicy)
+    .set({ maxDiscountPercent: percent, updatedByUserId: effective.userId, updatedAt: new Date() })
+    .where(eq(marginPolicy.isActive, true))
+    .returning({ id: marginPolicy.id });
+  if (!updated.length) throw new Error("There is no active margin policy to save the default discount limit on.");
+}
 
 export async function getPricingPreviewAction(input: {
   /**
@@ -202,8 +216,15 @@ export async function getQuoteLimits(): Promise<QuoteLimits> {
     // A row written before migration 0020 reads undefined, which is the same
     // answer as "an admin left them hidden" — the default either way.
     showTablets: row.showTablets ?? DEFAULT_SHOW_TABLETS,
+    // Null until an admin saves the page (migration 0039): the code defaults apply.
+    hiddenProducts: isStringListMap(row.hiddenProducts) ? (row.hiddenProducts as HiddenProducts) : null,
+    nonDiscountable: isStringList(row.nonDiscountable) ? row.nonDiscountable : null,
   };
 }
+
+const isStringList = (v: unknown): v is string[] => Array.isArray(v) && v.every(x => typeof x === "string");
+const isStringListMap = (v: unknown): v is Record<string, string[]> =>
+  !!v && typeof v === "object" && !Array.isArray(v) && Object.values(v).every(isStringList);
 
 export async function updateQuoteLimitsAction(input: QuoteLimits): Promise<void> {
   const effective = await getEffectiveRole();
@@ -242,12 +263,31 @@ export async function updateQuoteLimitsAction(input: QuoteLimits): Promise<void>
     discountCaps[productId] = cap;
   }
 
+  // Visibility: only real plans, and a product hidden on none is dropped.
+  const plans = new Set<string>(QUOTE_TYPES.map(t => t.id));
+  let hiddenProducts: HiddenProducts | null = null;
+  if (input.hiddenProducts != null) {
+    if (!isStringListMap(input.hiddenProducts)) throw new Error("The product visibility didn't come through as a list of plans per product.");
+    hiddenProducts = {};
+    for (const [productId, list] of Object.entries(input.hiddenProducts)) {
+      const valid = [...new Set(list)].filter(p => plans.has(p)) as QuoteType[];
+      if (valid.length) hiddenProducts[productId] = valid;
+    }
+  }
+  let nonDiscountable: string[] | null = null;
+  if (input.nonDiscountable != null) {
+    if (!isStringList(input.nonDiscountable)) throw new Error("The can't-be-discounted list didn't come through as a list of products.");
+    nonDiscountable = [...new Set(input.nonDiscountable)];
+  }
+
   const [existing] = await db.select({ id: quoteLimitPolicy.id }).from(quoteLimitPolicy).where(eq(quoteLimitPolicy.isActive, true)).limit(1);
   const values = {
     unitCaps,
     discountCaps,
     maxBillingDelayDays: input.maxBillingDelayDays,
     showTablets: input.showTablets === true,
+    hiddenProducts,
+    nonDiscountable,
     updatedByUserId: effective.userId,
     updatedAt: new Date(),
   };

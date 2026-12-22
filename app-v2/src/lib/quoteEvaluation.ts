@@ -23,7 +23,7 @@ import { loadMarginReqs } from "@/lib/marginReqsLoader";
 import { getMarginFloor } from "@/lib/pricing";
 import { overrideFingerprint, rateOverrides } from "@/lib/quoteOverrides";
 import {
-  adjustmentBlockers, commissionExclusionOverrides, maxQtyFor, processesCardNotPresentOnly, quoteHasProcessing,
+  adjustmentBlockers, commissionExclusionOverrides, maxQtyFor, nonDiscountableOf, processesCardNotPresentOnly, quoteHasProcessing,
   quoteTypeOf,
 } from "@/lib/quoting";
 import { lookupCardPresentRate } from "@/lib/rateMatrix";
@@ -46,7 +46,9 @@ async function lineOverrides(app: EvaluatedQuote): Promise<QuoteOverride[]> {
   const out: QuoteOverride[] = [];
   // Only the override sink is read: the hard refusals were enforced when the
   // lines were derived, and a saved row cannot carry one.
-  adjustmentBlockers(lines, maxDiscountPercent, limits.maxBillingDelayDays, limits.discountCaps, null, out);
+  adjustmentBlockers(
+    lines, maxDiscountPercent, limits.maxBillingDelayDays, limits.discountCaps, null, out, nonDiscountableOf(limits)
+  );
   // Summed per product, exactly as buildQuote sums them.
   const qtyByProduct = new Map<string, { name: string; qty: number }>();
   for (const line of lines) {

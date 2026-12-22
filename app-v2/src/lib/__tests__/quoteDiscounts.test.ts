@@ -8,6 +8,7 @@ import {
   MEGA_LOANER_PRODUCT_ID,
   WEBSITE_PRODUCT_ID,
   WIFI_PRODUCT_ID,
+  DEFAULT_QUOTE_LIMITS,
   adjustmentBlockers,
   applyPackageComp,
   adjustmentsFromQuoteLines,
@@ -32,7 +33,7 @@ import {
   toQuoteLine,
 } from "@/lib/quoting";
 import { planLineItemReconciliation, toLineItemProperties } from "@/lib/adapters/hubspot";
-import type { CatalogProduct, QuoteAdjustments, QuoteLine } from "@/types/merchant";
+import type { CatalogProduct, QuoteAdjustments, QuoteLine, QuoteOverride } from "@/types/merchant";
 
 // These tests are about discount and billing-start mechanics, so the free
 // hardware kit is switched off for the file: left on, it zeroes the POS and
@@ -227,11 +228,11 @@ describe("products a rep may never discount (2026-10-30)", () => {
     expect(adjustmentBlockers([loaner()], 100)).toEqual([]);
   });
 
-  it("refuses a discount on the Website on Order & Pay", () => {
+  it("allows a discount on the Website by default (2026-12-21)", () => {
     const catalog = [...CATALOG, p(WEBSITE_PRODUCT_ID, "Website", 50, "monthly", "Service")];
     const picked = [toQuoteLine(catalog.find(c => c.hubspotProductId === POS_ID)!, 1), toQuoteLine(catalog.find(c => c.hubspotProductId === WEBSITE_PRODUCT_ID)!, 1)];
     const built = buildQuote("order_pay_only", picked, [], catalog, { [WEBSITE_PRODUCT_ID]: { discountPercent: 20 } }, 100);
-    expect(built.blockers.some(b => b.includes("can't be discounted"))).toBe(true);
+    expect(built.blockers.some(b => b.includes("can't be discounted"))).toBe(false);
   });
 
   it("does not refuse the All-in-One included Website (covered, 100%)", () => {
@@ -247,6 +248,43 @@ describe("products a rep may never discount (2026-10-30)", () => {
 
   it("leaves a normal product's discount alone", () => {
     expect(adjustmentBlockers([line({ discountPercent: 30 })], 50)).toEqual([]);
+  });
+});
+
+// 2026-12-21: what can be discounted, and how far, is set at Admin → Quote limits.
+describe("admin-set discountability", () => {
+  const webCatalog = () => [...CATALOG, p(WEBSITE_PRODUCT_ID, "Website", 50, "monthly", "Service")];
+  const webPicks = (catalog: CatalogProduct[]) => [
+    toQuoteLine(catalog.find(c => c.hubspotProductId === POS_ID)!, 1),
+    toQuoteLine(catalog.find(c => c.hubspotProductId === WEBSITE_PRODUCT_ID)!, 1),
+  ];
+
+  it("refuses a Website discount once an admin puts it back on the can't-discount list", () => {
+    const catalog = webCatalog();
+    const built = buildQuote(
+      "order_pay_only", webPicks(catalog), [], catalog, { [WEBSITE_PRODUCT_ID]: { discountPercent: 20 } }, 100,
+      { ...DEFAULT_QUOTE_LIMITS, nonDiscountable: [MEGA_LOANER_PRODUCT_ID, WEBSITE_PRODUCT_ID] }
+    );
+    expect(built.blockers.some(b => b.includes("can't be discounted"))).toBe(true);
+  });
+
+  it("refuses a discount on any product an admin adds to the list", () => {
+    const [msg] = adjustmentBlockers([line({ discountPercent: 10 })], 100, undefined, {}, null, undefined, [line().hubspotProductId]);
+    expect(msg).toContain("can't be discounted");
+  });
+
+  it("holds an install line to a cap an admin sets for it, as an approvable override", () => {
+    const install = line({ hubspotProductId: INSTALL_ID, name: "Onsite Installation", discountPercent: 50 });
+    expect(adjustmentBlockers([install], 20)).toEqual([]);
+    const overrides: QuoteOverride[] = [];
+    expect(adjustmentBlockers([install], 20, undefined, { [INSTALL_ID]: 30 }, null, overrides)).toEqual([]);
+    expect(overrides).toEqual([expect.objectContaining({ kind: "discount", productId: INSTALL_ID, value: 50, limit: 30 })]);
+  });
+
+  it("needs no approval on a product capped at 100%", () => {
+    const overrides: QuoteOverride[] = [];
+    adjustmentBlockers([line({ discountPercent: 90 })], 20, undefined, { [line().hubspotProductId]: 100 }, null, overrides);
+    expect(overrides).toEqual([]);
   });
 });
 

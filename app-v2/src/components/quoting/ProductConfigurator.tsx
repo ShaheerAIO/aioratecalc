@@ -39,8 +39,7 @@ import {
   isNamedProduct,
   isPartialOrderingQuote,
   isProcessingQuote,
-  isHiddenPick,
-  isTabletProduct,
+  hiddenProductsOf,
   longestBillingDelayDays,
   quoteNoteBlockers,
   planDefaultBillingDelayDays,
@@ -51,7 +50,7 @@ import {
   companionsFor,
   FIRST_KIOSK_PRODUCT_IDS,
   minimumTerminalsFor,
-  NEVER_DISCOUNTED_PRODUCT_IDS,
+  nonDiscountableOf,
   planDefaultBillingStart,
   planIncludesWebsite,
   toQuoteLine,
@@ -319,11 +318,10 @@ export default function ProductConfigurator({
   const planned: QuoteType = quoteType ?? "all_in_one";
   const rated = isProcessingQuote(planned);
 
-  // The picker only ever shows what this quote type may carry — minus the
-  // tablets, unless an admin has switched them back on at
-  // /admin/settings/quote-limits (TABLET_PRODUCT_IDS), and minus the products
-  // retired from new quotes or hidden on this plan (RETIRED_PICK_PRODUCT_IDS,
-  // PLAN_HIDDEN_PICK_PRODUCT_IDS).
+  // The picker only ever shows what this quote type may carry, minus the
+  // products an admin hid on this plan at /admin/settings/quote-limits
+  // (`hiddenProductsOf`; until that is saved, the retired products, the
+  // per-plan lists and the tablets, as before).
   //
   // One already on the quote stays listed either way. Hiding a picked line
   // would leave a rep looking at a price with no row to change it on, and
@@ -334,15 +332,15 @@ export default function ProductConfigurator({
     const k = kitFor(planned);
     return k ? kitProductIds(k) : [];
   }, [planned]);
+  const hiddenProducts = useMemo(() => hiddenProductsOf(limits), [limits]);
   const selectable = useMemo(
     () => catalog.filter(p => {
       if (!isAllowedForQuoteType(p, planned)) return false;
       const onQuote = picks.some(pick => pick.hubspotProductId === p.hubspotProductId && pick.qty > 0);
       if (onQuote || planKitIds.includes(p.hubspotProductId)) return true;
-      if (isHiddenPick(p.hubspotProductId, planned)) return false;
-      return limits.showTablets || !isTabletProduct(p.hubspotProductId);
+      return !(hiddenProducts[p.hubspotProductId] ?? []).includes(planned);
     }),
-    [catalog, planned, limits.showTablets, picks, planKitIds]
+    [catalog, planned, hiddenProducts, picks, planKitIds]
   );
   // The kit's products sit together at the top of the ordinary Hardware group,
   // in the kit's own order, with no label of their own. Static on purpose: the
@@ -1207,9 +1205,10 @@ export default function ProductConfigurator({
     // billing-start control stays: this is exactly the line that carries the
     // 45-day delay, and taking the whole drawer away would break that.
     const isPlanLine = platform.line?.hubspotProductId === id;
-    // Loaner and Website: no discount inputs either (2026-10-30), billing start stays.
+    // Products an admin marked "can't be discounted" (Loaner and Website by
+    // default, 2026-10-30): no discount inputs either, billing start stays.
     // Nor payroll (2026-11-11): it is always 100% off, billed outside the quote.
-    const noDiscount = isPlanLine || NEVER_DISCOUNTED_PRODUCT_IDS.includes(id) || billedSeparately;
+    const noDiscount = isPlanLine || nonDiscountableOf(limits).includes(id) || billedSeparately;
 
     return (
       <div className={styles.adjustWrap}>

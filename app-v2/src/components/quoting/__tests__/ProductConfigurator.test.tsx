@@ -190,6 +190,20 @@ describe("tablet visibility", () => {
     await waitFor(() => expect(pickTablet()).not.toBeNull());
   });
 
+  it("follows an admin's saved visibility over the tablet switch", async () => {
+    getQuoteLimits.mockResolvedValue({
+      unitCaps: {}, maxBillingDelayDays: 90, showTablets: false,
+      hiddenProducts: { "222497165009": ["all_in_one"] }, // Kiosk 27"
+    });
+    render(<Host />);
+    await waitFor(() => expect(listQuotableProductsAction).toHaveBeenCalled());
+    fireEvent.click(planCard(/All-in-One/));
+
+    await waitFor(() => expect(pickTablet()).not.toBeNull());
+    expect(pickerRow("Kiosk 27\" + Payment Terminal (AMS1) and Mount")).toBeNull();
+    expect(pickerRow("Cash Drawer")).not.toBeNull();
+  });
+
   it("keeps showing one that is already on the quote", async () => {
     // A rep mid-quote when the switch flips must not be left looking at a
     // price with no row to change it on.

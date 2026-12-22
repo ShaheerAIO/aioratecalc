@@ -11,7 +11,7 @@
 /* Two columns of caps need the room; one column of them was a page you had
    to scroll past rather than read. */
 .wrap {
-  max-width: 52rem;
+  max-width: 68rem;
   margin-inline: auto;
 }
 
@@ -297,3 +297,24 @@
   font-size: 0.85rem;
   color: var(--ink-2);
 }
+
+/* "Offered on": one checkbox per plan, under a matching row of short labels. */
+.plansHead { text-align: center !important; }
+
+.planLabels,
+.planChecks {
+  display: grid;
+  grid-template-columns: repeat(4, 2.5rem);
+  justify-items: center;
+}
+
+.planLabels {
+  margin-top: var(--space-2xs);
+  font-weight: 600;
+}
+
+.planNa { color: var(--ink-3); font-size: 0.8rem; }
+
+.limitsTable input[type="checkbox"] { accent-color: var(--accent); }
+
+.capInput:disabled { opacity: 0.4; }

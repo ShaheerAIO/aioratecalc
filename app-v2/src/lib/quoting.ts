@@ -330,6 +330,43 @@ export function isHiddenPick(hubspotProductId: string, quoteType: QuoteType): bo
   return isRetiredPick(hubspotProductId) || (PLAN_HIDDEN_PICK_PRODUCT_IDS[quoteType] ?? []).includes(hubspotProductId);
 }
 
+/**
+ * productId → the plans whose picker does NOT offer it. Admin-editable at
+ * /admin/settings/quote-limits since 2026-12-21 (product owner: "People
+ * should not have to ask me to ask you to change stuff"); every plan listed =
+ * hidden everywhere. Visibility only, like the lists it replaced.
+ */
+export type HiddenProducts = Record<string, QuoteType[]>;
+
+/**
+ * What the picker hid before an admin saved a visibility of their own: the
+ * retired products everywhere, the per-plan lists, and the tablets unless
+ * the old tablet switch was on.
+ */
+export function defaultHiddenProducts(showTablets: boolean = DEFAULT_SHOW_TABLETS): HiddenProducts {
+  const all = QUOTE_TYPES.map(t => t.id);
+  const out: HiddenProducts = {};
+  const hide = (id: string, plans: readonly QuoteType[]) => {
+    out[id] = [...new Set([...(out[id] ?? []), ...plans])];
+  };
+  for (const id of RETIRED_PICK_PRODUCT_IDS) hide(id, all);
+  for (const [plan, ids] of Object.entries(PLAN_HIDDEN_PICK_PRODUCT_IDS)) {
+    for (const id of ids ?? []) hide(id, [plan as QuoteType]);
+  }
+  if (!showTablets) for (const id of TABLET_PRODUCT_IDS) hide(id, all);
+  return out;
+}
+
+/** The visibility in force: the admin's, or the defaults above when none is saved. */
+export function hiddenProductsOf(limits: Pick<QuoteLimits, "hiddenProducts" | "showTablets">): HiddenProducts {
+  return limits.hiddenProducts ?? defaultHiddenProducts(limits.showTablets);
+}
+
+/** The products a rep may not discount at all: the admin's list, or NEVER_DISCOUNTED_PRODUCT_IDS. */
+export function nonDiscountableOf(limits: Pick<QuoteLimits, "nonDiscountable">): readonly string[] {
+  return limits.nonDiscountable ?? NEVER_DISCOUNTED_PRODUCT_IDS;
+}
+
 /** The most of this product a quote may carry, or null when there's no limit. */
 export function maxQtyFor(
   hubspotProductId: string,
@@ -2411,8 +2448,15 @@ export type QuoteLimits = {
    */
   discountCaps: Record<string, number>;
   maxBillingDelayDays: number;
-  /** Whether the picker offers the two tablets at all. See TABLET_PRODUCT_IDS. */
+  /**
+   * The old tablet switch. Only read when `hiddenProducts` is null (nothing
+   * saved yet), to build the default visibility. See TABLET_PRODUCT_IDS.
+   */
   showTablets: boolean;
+  /** Per-product picker visibility. Null = the defaults in code; see `hiddenProductsOf`. */
+  hiddenProducts?: HiddenProducts | null;
+  /** Products a rep may never discount. Null = NEVER_DISCOUNTED_PRODUCT_IDS; see `nonDiscountableOf`. */
+  nonDiscountable?: string[] | null;
 };
 
 export const DEFAULT_QUOTE_LIMITS: QuoteLimits = {
@@ -2486,15 +2530,15 @@ function discountCapFor(
   discountCaps: Record<string, number>,
   globalCap: number
 ): { cap: number; isSpecific: boolean } {
+  const specific = discountCaps[hubspotProductId];
+  if (Number.isFinite(specific)) return { cap: Math.min(100, Math.max(0, specific)), isSpecific: true };
   // Onsite Installation and System Onboarding and Training have NO cap and
   // no approval (product owner, 2026-12-03): a rep may take them 0-100% off.
+  // A default only since 2026-12-21: a cap an admin sets for them wins.
   if (INCLUDED_SERVICE_PRODUCTS.some(s => s.hubspotProductId === hubspotProductId)) {
     return { cap: 100, isSpecific: false };
   }
-  const specific = discountCaps[hubspotProductId];
-  return Number.isFinite(specific)
-    ? { cap: Math.min(100, Math.max(0, specific)), isSpecific: true }
-    : { cap: globalCap, isSpecific: false };
+  return { cap: globalCap, isSpecific: false };
 }
 
 /**
@@ -2504,7 +2548,10 @@ function discountCapFor(
  * `coveredByPackage` line is exempt, since the All-in-One free Website is
  * AIO's own 100% comp, not a rep's choice.
  */
-export const NEVER_DISCOUNTED_PRODUCT_IDS: readonly string[] = [MEGA_LOANER_PRODUCT_ID, WEBSITE_PRODUCT_ID];
+// The Website came off on 2026-12-21 (product owner: "add discountability to
+// the website"). Since that day this is only the DEFAULT: the list an admin
+// saves at /admin/settings/quote-limits replaces it (`nonDiscountableOf`).
+export const NEVER_DISCOUNTED_PRODUCT_IDS: readonly string[] = [MEGA_LOANER_PRODUCT_ID];
 
 /**
  * Everything wrong with the rep's edits, in the language of the person who has
@@ -2541,7 +2588,9 @@ export function adjustmentBlockers(
    */
   planProductId: string | null = null,
   /** Sink for the over-cap discounts an admin may approve. See above. */
-  overrides?: QuoteOverride[]
+  overrides?: QuoteOverride[],
+  /** Products a rep may never discount (`nonDiscountableOf`). */
+  nonDiscountable: readonly string[] = NEVER_DISCOUNTED_PRODUCT_IDS
 ): string[] {
   const blockers: string[] = [];
   const overCap = (message: string, override: QuoteOverride) => {
@@ -2565,7 +2614,7 @@ export function adjustmentBlockers(
     // derived comp: `COMPED_SERVICE_PRODUCT_IDS` and the package/plan-
     // inclusion comps never touch the platform line, so nothing here can
     // mistake AIO's own derivation for a rep's discount.
-    if (NEVER_DISCOUNTED_PRODUCT_IDS.includes(line.hubspotProductId) && hasDiscount && !line.coveredByPackage) {
+    if (nonDiscountable.includes(line.hubspotProductId) && hasDiscount && !line.coveredByPackage) {
       blockers.push(`"${line.name}" can't be discounted. Remove the discount.`);
     } else if (isPlanLine && hasDiscount) {
       blockers.push(
@@ -3076,7 +3125,7 @@ export function buildQuote(
     ...adjustmentBlockers(
       quoteLines, maxDiscountPercent, limits.maxBillingDelayDays, limits.discountCaps,
       platform.status === "resolved" ? platform.line.hubspotProductId : null,
-      overrides
+      overrides, nonDiscountableOf(limits)
     ),
     ...discountQtyBlockers(adjustments, quoteLines),
     // The real lines only: fifty cents must not rescue a quote that nets to $0.
