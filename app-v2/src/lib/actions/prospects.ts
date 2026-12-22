@@ -32,6 +32,7 @@ import { getMaxDiscountPercent, getQuoteLimits } from "@/lib/actions/pricing";
 import { getRateMatrix } from "@/lib/actions/rateMatrix";
 import { isStandardQuoteRates } from "@/lib/standardRates";
 import { appBaseUrl, approvalCovers, evaluateQuoteOverrides, quoteFingerprint } from "@/lib/quoteEvaluation";
+import { overridesWithin } from "@/lib/quoteOverrides";
 import { getStaffRecipient } from "@/lib/staff";
 import {
   buildQuote, describeDelayDeviation, isAllowedForQuoteType, isProcessingQuote,
@@ -691,6 +692,24 @@ function selfApproval(
   now: Date
 ): QuoteApproval {
   return { ...requestApproval(app, overrides, userId, now), approvedAt: now.toISOString(), approvedByUserId: userId };
+}
+
+/**
+ * An approval carried over a rep's edit (2026-12-21): when everything the
+ * edited quote needs approval for was already approved, at the same or a
+ * milder level, the approval stands. It is re-fingerprinted to the edited
+ * quote (so the publish gate and `sendDraftAction` see a holding approval)
+ * and keeps what the admin granted in `granted`. Null when it doesn't cover.
+ */
+function carriedApproval(
+  app: Pick<MerchantApplication, "quoteLines" | "quoteRates" | "quoteApproval">,
+  overrides: QuoteOverride[]
+): QuoteApproval | null {
+  const prior = app.quoteApproval;
+  if (!prior?.approvedAt) return null;
+  const granted = prior.granted ?? prior.overrides;
+  if (!overridesWithin(granted, overrides)) return null;
+  return { ...prior, granted, overrides, fingerprint: quoteFingerprint(app, overrides) };
 }
 
 /**
@@ -1461,7 +1480,9 @@ export async function saveQuoteConfigurationAction(input: {
  * the stored ones); "has a sent link" is `customerLinkToken` being set.
  *
  *  - Rep, overrides: an approval given for exactly this quote (same
- *    fingerprint) is kept, status and all. A row already waiting on the same
+ *    fingerprint) is kept, status and all. So is an approval that already
+ *    covers every override the edited quote carries, at the same or a milder
+ *    level (`carriedApproval`, 2026-12-21): no second approval. A row already waiting on the same
  *    quote stays waiting without a second ticket. Anything else goes
  *    to `pending_approval` with a fresh request, and an approval ticket is opened in HubSpot —
  *    including a quote whose link is live, which the lead page then shows as
@@ -1498,6 +1519,8 @@ function nextApprovalState(
   if (approvalCovers(app, overrides)) {
     return { quoteStatus: status, quoteApproval: app.quoteApproval!, notify: false };
   }
+  const carried = carriedApproval(app, overrides);
+  if (carried) return { quoteStatus: status, quoteApproval: carried, notify: false };
   if (status === "pending_approval" && app.quoteApproval?.fingerprint === quoteFingerprint(app, overrides)) {
     return { quoteStatus: status, quoteApproval: app.quoteApproval, notify: false };
   }

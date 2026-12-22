@@ -1,7 +1,7 @@
 // The limits an admin may approve on a single quote (2026-11-02): CP rate,
 // CNP rate, per-product discount caps and unit caps. Pure layer only.
 import { describe, it, expect } from "vitest";
-import { overrideFingerprint, rateOverrides, type RateOverrideInput } from "@/lib/quoteOverrides";
+import { overrideFingerprint, overridesWithin, rateOverrides, type RateOverrideInput } from "@/lib/quoteOverrides";
 import { adjustmentBlockers } from "@/lib/quoting";
 import { adjustBpsRangeFor, commissionMarginBreakdown } from "@/lib/wholesale";
 import { DEFAULT_QUOTE_RATES, type QuoteLine, type QuoteOverride } from "@/types/merchant";
@@ -165,5 +165,51 @@ describe("overrideFingerprint", () => {
   it("changes when the overrides differ", () => {
     expect(overrideFingerprint(lines, rates, [{ ...overrides[0], value: 61 }])).not.toBe(fp);
     expect(overrideFingerprint(lines, rates, [])).not.toBe(fp);
+  });
+});
+
+describe("overridesWithin", () => {
+  const disc = (value: number, productId = "p1"): QuoteOverride =>
+    ({ kind: "discount", productId, message: "d", value, limit: 20 });
+  const units = (value: number): QuoteOverride => ({ kind: "unit_cap", productId: "p1", message: "u", value, limit: 1 });
+  const cnp = (value: number): QuoteOverride => ({ kind: "cnp_rate", message: "c", value, limit: 330 });
+  const margin = (cp: number): QuoteOverride =>
+    ({ kind: "cp_rate", message: `Card-present rate ${cp} is below the minimum margin`, value: cp, limit: cp });
+  const revenue = (cp: number): QuoteOverride =>
+    ({ kind: "cp_rate", message: `Card-present rate ${cp} earns $8.00 a month, under the $10.00 minimum`, value: cp, limit: cp });
+  const adj = (value: number, limit: number): QuoteOverride => ({ kind: "cp_rate", message: "a", value, limit });
+
+  it("covers no overrides at all, and the same overrides unchanged", () => {
+    expect(overridesWithin([disc(40)], [])).toBe(true);
+    expect(overridesWithin([disc(40), units(3)], [units(3), disc(40)])).toBe(true);
+  });
+
+  it("covers a milder breach of an approved limit, not a bigger one", () => {
+    expect(overridesWithin([disc(40)], [disc(30)])).toBe(true);
+    expect(overridesWithin([disc(40)], [disc(50)])).toBe(false);
+    expect(overridesWithin([units(3)], [units(2)])).toBe(true);
+    expect(overridesWithin([units(3)], [units(4)])).toBe(false);
+  });
+
+  it("never covers a limit or product the admin didn't approve", () => {
+    expect(overridesWithin([disc(40)], [disc(30, "p2")])).toBe(false);
+    expect(overridesWithin([disc(40)], [units(2)])).toBe(false);
+    expect(overridesWithin([margin(200)], [revenue(200)])).toBe(false);
+  });
+
+  it("judges a CNP rate or CP adjustment by its side of the limit", () => {
+    expect(overridesWithin([cnp(300)], [cnp(310)])).toBe(true);
+    expect(overridesWithin([cnp(300)], [cnp(290)])).toBe(false);
+    expect(overridesWithin([cnp(300)], [cnp(350)])).toBe(false);
+    expect(overridesWithin([cnp(360)], [cnp(350)])).toBe(true);
+    expect(overridesWithin([adj(-40, -29)], [adj(-35, -29)])).toBe(true);
+    expect(overridesWithin([adj(-40, -29)], [adj(-45, -29)])).toBe(false);
+    expect(overridesWithin([adj(-40, -29)], [adj(30, 23)])).toBe(false);
+  });
+
+  it("covers a CP floor breach at the approved rate or higher", () => {
+    expect(overridesWithin([margin(200)], [margin(210)])).toBe(true);
+    expect(overridesWithin([margin(200)], [margin(190)])).toBe(false);
+    expect(overridesWithin([revenue(200)], [revenue(200)])).toBe(true);
   });
 });

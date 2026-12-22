@@ -647,6 +647,50 @@ describe("saveQuoteConfigurationAction — override approval", () => {
     expect(createApprovalTicket).not.toHaveBeenCalled();
   });
 
+  // 2026-12-21: an approval carries over an edit that needs nothing new approved.
+  describe("an edit after approval", () => {
+    const saveQty = (qty: number) => saveQuoteConfigurationAction({
+      applicationId: "app-1",
+      picks: [{ hubspotProductId: "217445755632", qty }],
+      channels: [],
+      adjustments: PLAN_START,
+      pricingModel: "2-tier",
+    });
+    const approvedAt = async (qty: number) => {
+      await capped();
+      const first = await saveQty(qty);
+      const approved = { ...first, quoteStatus: null, quoteApproval: { ...first.quoteApproval!, approvedAt: "2026-11-01T00:00:00.000Z", approvedByUserId: "admin-1" } };
+      vi.clearAllMocks();
+      getRateMatrix.mockResolvedValue(FLAT_RATE_CARD);
+      getApplication.mockResolvedValue(approved);
+      await capped();
+      return approved;
+    };
+
+    it("keeps the approval, re-fingerprinted, when the edit stays within what was approved", async () => {
+      const approved = await approvedAt(3);
+      const edited = await saveQty(2);
+      expect(edited.quoteStatus).toBeNull();
+      expect(edited.quoteApproval).toMatchObject({
+        approvedAt: "2026-11-01T00:00:00.000Z", approvedByUserId: "admin-1",
+        overrides: [expect.objectContaining({ kind: "unit_cap", value: 2 })],
+        granted: approved.quoteApproval.overrides,
+      });
+      expect(edited.quoteApproval!.fingerprint).toBe(
+        overrideFingerprint(saved().quoteLines ?? [], saved().quoteRates ?? null, edited.quoteApproval!.overrides)
+      );
+      expect(createApprovalTicket).not.toHaveBeenCalled();
+    });
+
+    it("asks again when the edit goes further than what was approved", async () => {
+      await approvedAt(2);
+      const edited = await saveQty(3);
+      expect(edited.quoteStatus).toBe("pending_approval");
+      expect(edited.quoteApproval!.approvedAt).toBeUndefined();
+      expect(createApprovalTicket).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("does not open a second ticket for a quote already waiting on the same approval", async () => {
     await capped();
     const first = await save();

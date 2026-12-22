@@ -20,6 +20,12 @@ export interface QuoteApproval {
   approvedByUserId?: string | null;
   /** The HubSpot ticket opened for this request (closed when approved). */
   ticketId?: string | null;
+  /**
+   * What the admin actually approved, when the approval has since been carried
+   * over a rep's edit (`overridesWithin`): `overrides`/`fingerprint` then
+   * describe the edited quote, and later edits are still judged against this.
+   */
+  granted?: QuoteOverride[] | null;
 }
 
 export type PricingModel = "flat-rate" | "2-tier" | "interchange-plus";

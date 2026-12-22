@@ -92,6 +92,40 @@ export function rateOverrides(input: RateOverrideInput): QuoteOverride[] {
   return out;
 }
 
+/**
+ * Which limit an override goes past, so an edited quote's override can be
+ * matched to the one an admin approved. The CP floor overrides carry
+ * `value === limit` (the floor is never disclosed); only their message tells
+ * the margin floor from the $10/mo revenue floor.
+ */
+function overrideSlot(o: QuoteOverride): string {
+  if (o.kind === "cp_rate" && o.value === o.limit) {
+    return `cp_rate:${o.message.includes(" earns ") ? "revenue_floor" : "margin_floor"}`;
+  }
+  return `${o.kind}:${o.productId ?? ""}:${o.value > o.limit ? "above" : "below"}`;
+}
+
+/** Whether `current` goes no further past its limit than `granted` did. */
+function noFurtherThan(granted: QuoteOverride, current: QuoteOverride): boolean {
+  // A CP floor override's value is the CP rate: a higher rate earns AIO more.
+  if (current.kind === "cp_rate" && current.value === current.limit) return current.value >= granted.value;
+  return current.value > current.limit ? current.value <= granted.value : current.value >= granted.value;
+}
+
+/**
+ * Whether an admin's approval of `granted` already covers every override in
+ * `current` (2026-12-21, product owner: a rep's edit shouldn't need a second
+ * approval when everything that needs one was already approved). Each current
+ * override must match a granted one past the same limit (same kind, product
+ * and side) and go no further past it: a smaller discount, fewer units, or a
+ * rate closer to policy passes; anything new or bigger does not.
+ */
+export function overridesWithin(granted: QuoteOverride[], current: QuoteOverride[]): boolean {
+  return current.every(c =>
+    granted.some(g => overrideSlot(g) === overrideSlot(c) && noFurtherThan(g, c))
+  );
+}
+
 /** JSON with every object's keys sorted and `undefined` dropped, so equal values serialise equally. */
 function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical);
