@@ -44,18 +44,19 @@ through EasyOB.
 - **Moved 2026-12-16** (product owner) from `EasyOB Staff Sign-In`, where it was first granted
   2026-12-14. The staff sign-in secret no longer needs calendar rights.
 - Verified 2026-12-16: the Document Send token's `roles` are `["Calendars.ReadWrite", "Mail.Send"]`.
-- **BLOCKER as of 2026-12-16: the app's Exchange `ApplicationAccessPolicy` fence blocks staff
-  calendars.** That policy (`RestrictAccess` to the `AIO App Senders` group, i.e.
-  `aiodocuments@aioapp.com`) covers Calendar as well as Mail. A read of a staff calendar returns
-  `403 ErrorAccessDenied ... Blocked by tenant configured AppOnly AccessPolicy settings`;
-  `aiodocuments@` itself reads fine. Until a tenant admin changes this, slot lookup and booking fail.
-  Options (a tenant-admin decision):
-  - Add the buddy mailboxes to `AIO App Senders`. Simple, but an `ApplicationAccessPolicy` can't
-    separate mail from calendar, so the app could then also **send mail as** every buddy.
-  - Scope the calendar right separately with RBAC for Applications (a management scope over the
-    buddy mailboxes). Keeps `Mail.Send` limited to `aiodocuments@`, but is a different mechanism
-    from the existing fence and needs testing alongside it.
-  Either way, each new buddy has to be added once.
+- **The Exchange fence was REMOVED 2026-12-21** (product owner: "just remove the policy"). The app's
+  `ApplicationAccessPolicy` ("AIO document send: documents mailbox only", `RestrictAccess` scoped to
+  the `AIO App Senders` group, whose only member was `aiodocuments@`) covered Calendar as well as
+  Mail, so every staff calendar returned `403 ErrorAccessDenied ... Blocked by tenant configured
+  AppOnly AccessPolicy settings`. It was removed with `Remove-ApplicationAccessPolicy`. **Trade-off,
+  accepted:** the app can now read and write every mailbox's calendar AND send mail as any mailbox in
+  the tenant; EasyOB's code still only sends as `aiodocuments@`. No per-buddy setup is needed any more.
+  Exchange caches these policies, so a change takes up to about an hour to reach Graph (`Test-
+  ApplicationAccessPolicy` reports the new state at once). Health check: a client-credentials token
+  for the app, then `GET /users/{email}/calendar` for a staff mailbox should return 200. To restore the
+  fence: `New-ApplicationAccessPolicy -AppId 747446ca-b3c9-4537-b2b5-066de0264e70 -PolicyScopeGroupId
+  "AIO App Senders" -AccessRight RestrictAccess -Description "AIO document send: documents mailbox only"`.
+  Other apps in the tenant keep their own policies; this removal touched only this app.
 
 ## Flow (`lib/actions/obCall.ts`)
 1. `getObCallSlotsAction`:
