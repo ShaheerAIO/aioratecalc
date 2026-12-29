@@ -2,6 +2,7 @@
 
 ## Constraints (do not reverse)
 
+- **EXPORT PDF FROM THE BUILDER (2026-12-29, product owner: "in case there is no deal or company yet for a prospect").** "Export PDF" on `/rep/prospects/new` (`exportQuotePdfAction`) downloads the same customer-safe summary filed on deals (`buildCustomerSafeQuote` + `renderQuoteSummaryPdf`). No deal, company, legal name or email needed; prices are re-derived server-side by `createProspectAction`'s rules. **It SAVES NOTHING**: no row, no HubSpot write, no email, no approval ticket (so there is also no record that it was exported). **A quote with any override is exported for an admin only**; a rep is refused with no figure. Refusals are returned as `{ ok: false, message }`, since production redacts thrown ones.
 - **THE CUSTOMER IS NEVER ASKED FOR A STATEMENT** (2026-10-13, product owner). `/lead/[token]/quote`
   used to render a dropzone whenever `buildCustomerSafeQuote` came back null, and `/api/lead/[token]/analyze`
   turned the upload into a `CustomerSafeQuote`. Both are DELETED, along with `LeadUploadStep.tsx` —

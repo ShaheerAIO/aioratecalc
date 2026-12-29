@@ -2,7 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { createProspectAction, openProspectFromDealAction } from "@/lib/actions/prospects";
+import { createProspectAction, exportQuotePdfAction, openProspectFromDealAction } from "@/lib/actions/prospects";
 import ProductConfigurator, {
   type ConfiguredQuote,
   type ProductPick,
@@ -138,6 +138,7 @@ function NewProspectFlow() {
   const [copied, setCopied]             = useState(false);
   const [saving, setSaving]             = useState(false);
   const [error, setError]               = useState<string | null>(null);
+  const [exporting, setExporting]       = useState(false);
 
   // Product configurator. The quote type, picks and channels are owned here;
   // the lines, ordering-point count and derived platform/service lines they
@@ -415,8 +416,15 @@ function NewProspectFlow() {
   };
 
   const hardBlocks: string[] = [];
+  // The ones about the quote itself rather than the merchant or the deal —
+  // all that Export PDF waits on.
+  const pricingBlocks: string[] = [];
+  const blockPricing = (...messages: string[]) => {
+    hardBlocks.push(...messages);
+    pricingBlocks.push(...messages);
+  };
   if (!deal || !hubspotCompany) hardBlocks.push("Open this quote from its HubSpot deal before sending the link.");
-  if (!quoteType) hardBlocks.push("Pick a plan — it sets the platform fee and what can go on the quote.");
+  if (!quoteType) blockPricing("Pick a plan — it sets the platform fee and what can go on the quote.");
   if (!business.legalName.trim()) hardBlocks.push("Enter the legal business name — HubSpot doesn't have it, and it's saved back to the company.");
   if (!ownerContact.email.trim()) hardBlocks.push("Enter the customer's contact email.");
   hardBlocks.push(...malformedMessages);
@@ -425,9 +433,9 @@ function NewProspectFlow() {
   // rate whatever their size — and no margin floor was checked at all.
   // Standard rates (2026-11-11) waive it: the flat card is the rate.
   if (rated && !standardOn && !(volume > 0 && ticket > 0)) {
-    hardBlocks.push("Enter the monthly volume and average ticket — the card rate is priced off both, or use standard rates.");
+    blockPricing("Enter the monthly volume and average ticket — the card rate is priced off both, or use standard rates.");
   }
-  hardBlocks.push(...quoteBlockers);
+  blockPricing(...quoteBlockers);
   // The margin floor and the $10/mo revenue floor are NOT hard blocks any
   // more (2026-11-02): they are overrides an admin approves on this quote.
   // See `approvalReasons` below. The server re-derives all of it.
@@ -446,7 +454,7 @@ function NewProspectFlow() {
   // the rep's own volume AND ticket — and `createProspectAction` runs the real
   // `hasQuoteBasis` server-side regardless.
   if ((quote?.quoteLines.length ?? 0) === 0 && !(rated && volume > 0 && ticket > 0)) {
-    hardBlocks.push(
+    blockPricing(
       "This quote has nothing on it yet — pick the products, or enter a monthly volume and average ticket."
     );
   }
@@ -454,7 +462,7 @@ function NewProspectFlow() {
   // nobody reads. One click clears it, and the whole quote is priced on this
   // number: the rate, the savings and the floor above.
   if (volumeLooksHigh && !volumeConfirmed) {
-    hardBlocks.push(`Confirm the monthly volume — ${fmt$(volume)} a month is unusually high for a restaurant.`);
+    blockPricing(`Confirm the monthly volume — ${fmt$(volume)} a month is unusually high for a restaurant.`);
   }
 
 
@@ -532,6 +540,44 @@ function NewProspectFlow() {
     void submit(mode);
   };
 
+  // What the quote is priced on — sent by both a save and a PDF export.
+  const pricingInput = () => ({
+    quoteRates, pricingModel, quoteType: quoteType!,
+    quoteConfig: ticket > 0 && volume > 0 ? { avgTicket: ticket, monthlyVolume: volume } : null,
+    // The server re-checks that the rates really are the standard card.
+    standardRates: standardOn,
+    // Only the picks cross the wire — prices and the tier are re-derived
+    // server-side against the live catalog.
+    picks,
+    channels,
+    adjustments,
+    quoteNote,
+  });
+
+  const exportPdf = async () => {
+    setExporting(true);
+    setError(null);
+    try {
+      const res = await exportQuotePdfAction({ ...pricingInput(), businessName: displayName });
+      if (!res.ok) {
+        setError(res.message);
+      } else {
+        const bytes = Uint8Array.from(atob(res.pdfBase64), c => c.charCodeAt(0));
+        const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = res.fileName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to export the PDF");
+    }
+    setExporting(false);
+  };
+
   const submit = async (mode: "send" | "draft") => {
     if (hardBlocks.length) {
       setError(hardBlocks.join(" "));
@@ -553,16 +599,7 @@ function NewProspectFlow() {
         // same as today.
         billingContact: billingContact.email.trim() ? billingContact : null,
         billingContactId,
-        quoteRates, pricingModel, quoteType: quoteType!,
-        quoteConfig: ticket > 0 && volume > 0 ? { avgTicket: ticket, monthlyVolume: volume } : null,
-        // The server re-checks that the rates really are the standard card.
-        standardRates: standardOn,
-        // Only the picks cross the wire — prices and the tier are re-derived
-        // server-side against the live catalog.
-        picks,
-        channels,
-        adjustments,
-        quoteNote,
+        ...pricingInput(),
         hubspotCompanyId: hubspotCompany!.id,
         // Always "existing": this page no longer creates deals. The deal came
         // from HubSpot and the server re-resolves it through the same
@@ -927,6 +964,12 @@ function NewProspectFlow() {
         className={`${styles.btnGhost} ${styles.btnBlock}`}
       >
         Save as draft
+      </button>
+      <button
+        type="button" onClick={() => void exportPdf()} disabled={saving || exporting || pricingBlocks.length > 0}
+        className={`${styles.btnGhost} ${styles.btnBlock}`}
+      >
+        {exporting ? "Exporting…" : "Export PDF"}
       </button>
       {confirmMode && (
         <div

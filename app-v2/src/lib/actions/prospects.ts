@@ -10,7 +10,8 @@ import {
 } from "@/lib/adapters/hubspot";
 import { buildProspectPrefillForContact, initialContactChoice, type ProspectPrefill } from "@/lib/hubspotPrefill";
 import { listQuotableProductsAction } from "@/lib/actions/catalog";
-import { hasQuoteBasis } from "@/lib/leadQuote";
+import { buildCustomerSafeQuote, hasQuoteBasis } from "@/lib/leadQuote";
+import { quoteSummaryFileName, renderQuoteSummaryPdf } from "@/lib/quoteSummaryPdf";
 import { resolveLeadLinkIssue } from "@/lib/customerLink";
 import {
   findAccountsByDealId, resolveDealForCompany,
@@ -671,6 +672,14 @@ function assertRatePlausible(rated: boolean, quoteRates: QuoteRates | null | und
   }
 }
 
+const VOLUME_TICKET_REQUIRED = "Enter the monthly volume and average ticket — the card rate is priced off both.";
+
+/** A rated quote with no basis is only allowed on the exact standard card (see createProspectAction). */
+async function isStandardCardRequest(input: { standardRates?: boolean; quoteRates?: QuoteRates | null }): Promise<boolean> {
+  return !!input.standardRates
+    && isStandardQuoteRates(input.quoteRates, (await getRateMatrix()).cardNotPresentBps / 10000);
+}
+
 /** The approval request a rep's overrides start, before anyone has approved it. */
 function requestApproval(
   app: Pick<MerchantApplication, "quoteLines" | "quoteRates">,
@@ -1151,12 +1160,8 @@ export async function createProspectAction(input: {
   // or range can be judged (`evaluateQuoteOverrides` finds none), which is
   // the same posture every no-volume quote has always had; an off-policy CNP
   // can't get here, because it isn't the standard card.
-  if (rated && !analysis && !quoteConfig) {
-    const standard = !!input.standardRates
-      && isStandardQuoteRates(input.quoteRates, (await getRateMatrix()).cardNotPresentBps / 10000);
-    if (!standard) {
-      throw new Error("Enter the monthly volume and average ticket — the card rate is priced off both.");
-    }
+  if (rated && !analysis && !quoteConfig && !(await isStandardCardRequest(input))) {
+    throw new Error(VOLUME_TICKET_REQUIRED);
   }
 
   // The floors are overrides now (see `evaluateQuoteOverrides` below); only
@@ -1289,6 +1294,75 @@ export async function createProspectAction(input: {
     personalNote: input.personalNote,
   });
   return { id: sent.app.id, quoteStatus: null, overrides, ...sent };
+}
+
+export type ExportQuotePdfResult =
+  | { ok: true; fileName: string; pdfBase64: string }
+  | { ok: false; message: string };
+
+/**
+ * The builder's "Export PDF" (2026-12-29): the customer-safe quote summary for
+ * a prospect who may have no deal or company yet. Priced by the same rules as
+ * createProspectAction, but SAVES NOTHING — no row, no HubSpot write, no email,
+ * no approval ticket. A quote with overrides is exported for an admin only.
+ *
+ * Refusals are returned, not thrown: production redacts thrown messages.
+ */
+export async function exportQuotePdfAction(input: {
+  quoteType?: QuoteType | null;
+  picks?: QuotePick[] | null;
+  channels?: string[] | null;
+  adjustments?: QuoteAdjustments | null;
+  quoteNote?: string | null;
+  quoteRates?: QuoteRates | null;
+  pricingModel: PricingModel;
+  quoteConfig?: QuoteConfig | null;
+  standardRates?: boolean;
+  businessName?: string | null;
+}): Promise<ExportQuotePdfResult> {
+  const refuse = (message: string): ExportQuotePdfResult => ({ ok: false, message });
+  const effective = await getEffectiveRole();
+  if (!effective) return refuse("Not authenticated");
+
+  const quoteType: QuoteType = quoteTypeOf(input.quoteType);
+  const rated = quoteHasProcessing(quoteType, input.picks ?? []);
+  const quoteConfig =
+    rated && input.quoteConfig && input.quoteConfig.monthlyVolume > 0 && input.quoteConfig.avgTicket > 0
+      ? input.quoteConfig
+      : null;
+  if (rated && !quoteConfig && !(await isStandardCardRequest(input))) return refuse(VOLUME_TICKET_REQUIRED);
+
+  let derived: Awaited<ReturnType<typeof deriveQuoteLines>>;
+  try {
+    assertRatePlausible(rated, input.quoteRates);
+    derived = await deriveQuoteLines(
+      quoteType, input.picks ?? [], input.channels ?? [], input.adjustments ?? {},
+      (input.quoteNote ?? "").trim() || null
+    );
+  } catch (err) {
+    return refuse(err instanceof Error ? err.message : "Couldn't price this quote.");
+  }
+
+  const basis = {
+    quoteType,
+    quoteConfig,
+    analysis: null,
+    quoteRates: rated ? (input.quoteRates ?? DEFAULT_QUOTE_RATES) : null,
+    pricingModel: rated ? input.pricingModel : null,
+    quoteLines: derived.quoteLines,
+  };
+  const quote = buildCustomerSafeQuote({ ...basis, orderPoints: derived.orderPoints, targetMargin: null });
+  if (!quote) {
+    return refuse("This quote has nothing on it yet — pick the products or enter a monthly volume and average ticket.");
+  }
+
+  if (effective.role !== "admin" && (await evaluateQuoteOverrides(basis)).length) {
+    return refuse("This quote goes past AIO's limits, so it needs an admin's approval before it can be exported.");
+  }
+
+  const businessName = input.businessName?.trim() || null;
+  const bytes = await renderQuoteSummaryPdf({ quote, businessName, acceptedAt: null });
+  return { ok: true, fileName: quoteSummaryFileName(businessName), pdfBase64: Buffer.from(bytes).toString("base64") };
 }
 
 // ── The proposal wizard writes through the same derivation ──────────────────

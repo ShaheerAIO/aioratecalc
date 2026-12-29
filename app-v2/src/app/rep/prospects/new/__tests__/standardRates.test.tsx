@@ -16,7 +16,8 @@ import { render, screen, fireEvent, waitFor, cleanup, within } from "@testing-li
 import type { ReactNode } from "react";
 import type { BusinessInfo } from "@/types/merchant";
 
-const { createProspectAction, openProspectFromDealAction, getSuggestedRatesAction } = vi.hoisted(() => ({
+const { createProspectAction, openProspectFromDealAction, getSuggestedRatesAction, exportQuotePdfAction } = vi.hoisted(() => ({
+  exportQuotePdfAction: vi.fn(),
   createProspectAction: vi.fn(),
   openProspectFromDealAction: vi.fn(),
   getSuggestedRatesAction: vi.fn(),
@@ -25,7 +26,7 @@ const { createProspectAction, openProspectFromDealAction, getSuggestedRatesActio
 // Stable, like the real one: a new object per render would re-run the deal load forever.
 const ROUTER = { replace: () => {} };
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams("hubspotDealId=deal-1"), useRouter: () => ROUTER }));
-vi.mock("@/lib/actions/prospects", () => ({ createProspectAction, openProspectFromDealAction }));
+vi.mock("@/lib/actions/prospects", () => ({ createProspectAction, openProspectFromDealAction, exportQuotePdfAction }));
 // The handoff survey popup after a send renders for real; its actions import the DB.
 vi.mock("@/lib/actions/handoffSurvey", () => ({
   saveHandoffSurveyAction: vi.fn(), postHandoffSurveyAction: vi.fn(), uploadHandoffPhotoAction: vi.fn(),
@@ -204,5 +205,29 @@ describe("New Prospect — Standard rates toggle", () => {
     expect(volumeBox()).toBeTruthy();
     expect(screen.getByText(VOLUME_BLOCK)).toBeTruthy();
     expect(createButton().disabled).toBe(true);
+  });
+});
+
+describe("New Prospect — Export PDF", () => {
+  it("is enabled with no deal once the pricing is complete, and shows a refusal", async () => {
+    openProspectFromDealAction.mockResolvedValue({ ok: false, message: "No such deal" });
+    exportQuotePdfAction.mockResolvedValue({ ok: false, message: "Needs an admin's approval" });
+    render(<NewProspectPage />);
+    await screen.findByText("No such deal");
+    const exportButton = () => screen.getByRole("button", { name: "Export PDF" }) as HTMLButtonElement;
+    expect(exportButton().disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Pick plan" }));
+    expect(exportButton().disabled).toBe(true);
+    await priceOffTheCard();
+    expect(exportButton().disabled).toBe(false);
+    expect(createButton().disabled).toBe(true);
+
+    fireEvent.click(exportButton());
+    await screen.findByText("Needs an admin's approval");
+    expect(exportQuotePdfAction.mock.calls[0][0]).toMatchObject({
+      quoteType: "all_in_one", quoteConfig: { monthlyVolume: 80000, avgTicket: 25 }, businessName: "",
+    });
+    expect(createProspectAction).not.toHaveBeenCalled();
   });
 });
