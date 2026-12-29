@@ -841,6 +841,11 @@ describe("the signed-but-unpaid checklist", () => {
     expect(notice!.body).toMatch(/bank account/i);
   });
 
+  it("says Foodbuy is open, except on the host where it isn't", () => {
+    expect(checklistNotice(app)!.body).toContain("Foodbuy is open now");
+    expect(checklistNotice(app, { foodbuyLocked: true })!.body).not.toContain("Foodbuy");
+  });
+
   it("raises no notice on the ordinary path", () => {
     expect(checklistNotice(appWith(null))).toBeNull();
     expect(checklistNotice(appWith({ ...SIGNED_UNPAID, esignStatus: "PENDING_SIGNATURE" }))).toBeNull();

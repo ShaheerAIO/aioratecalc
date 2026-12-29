@@ -58,11 +58,10 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       },
     }),
     Credentials({
-      // `scope` says which login surface the attempt came from, and the branch
-      // below refuses a role that doesn't belong to it. Both surfaces post the
-      // same email+password shape, so without it the unlisted admin breakglass
-      // and the customer password form would be interchangeable — a customer
-      // password would open a staff session and vice versa.
+      // Two ways in: a customer's `magicToken`, or the unlisted admin
+      // breakglass, which is the ONLY password sign-in and must say so with
+      // `scope: "breakglass"`. Customers have no password (2026-12-29); an
+      // email+password with any other scope, or none, is refused.
       credentials: { email: {}, password: {}, magicToken: {}, scope: {} },
       async authorize(credentials) {
         const magicToken = credentials?.magicToken as string | undefined;
@@ -79,7 +78,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
             .set({ usedAt: new Date() })
             .where(eq(customerLoginTokens.id, tokenRow.id));
 
-          // Case-insensitive, like the password branch below: an exact match
+          // Case-insensitive, like the breakglass branch below: an exact match
           // here missed an existing account and created a second one.
           let [user] = await db.select().from(users)
             .where(sql`lower(${users.email}) = ${tokenRow.email.trim().toLowerCase()}`).limit(1);
@@ -110,11 +109,9 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         const password = credentials?.password as string | undefined;
         const scope = credentials?.scope as string | undefined;
         if (!email || !password) return null;
-        if (scope !== "customer" && scope !== "breakglass") return null;
+        if (scope !== "breakglass") return null;
 
-        // Case-insensitive on both sides: the lead-link account form stores the
-        // email trimmed and lowercased, while magic-link rows keep whatever case
-        // the rep typed, and an exact `=` let either one fail on a capital
+        // Case-insensitive on both sides: an exact `=` failed on a capital
         // letter (2026-10-29).
         const [user] = await db.select().from(users)
           .where(sql`lower(${users.email}) = ${email.trim().toLowerCase()}`).limit(1);
@@ -123,8 +120,9 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         // Reps have no password path at all — they go through Entra. The
         // breakglass exists only so a lost or misconfigured Entra tenant can't
         // lock everyone out of /admin, so it admits admins and nobody else.
-        if (scope === "breakglass" && user.role !== "admin") return null;
-        if (scope === "customer" && user.role !== "customer") return null;
+        // Customer rows may still carry a hash from when they could set one; it
+        // opens nothing.
+        if (user.role !== "admin") return null;
 
         const valid = await compare(password, user.passwordHash);
         if (!valid) return null;

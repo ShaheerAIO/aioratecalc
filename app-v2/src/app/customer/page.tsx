@@ -11,10 +11,7 @@ export default async function CustomerDashboardPage() {
   return (
     <div className={styles.shell}>
       <div className={styles.container}>
-        <div className={styles.headerRow}>
-          <h1 className={styles.title}>Your Applications</h1>
-          <Link href="/customer/set-password" className={styles.accountLink}>Change password</Link>
-        </div>
+        <h1 className={styles.title}>Your Applications</h1>
         <p className={styles.subtitle}>
           Pick up where you left off, or continue onboarding with AIO.
         </p>

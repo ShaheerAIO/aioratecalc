@@ -18,10 +18,11 @@ import type {
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
   email: text("email").notNull().unique(),
-  // Staff no longer sign in with a password — Entra ID does that (see
-  // lib/auth/entra.ts). Still populated for two cases: customers, who set
-  // their own password after a magic-link signup, and the admin breakglass
-  // (/login/breakglass) that keeps /admin reachable if Entra is unavailable.
+  // Only the admin breakglass (/login/breakglass) uses this: it keeps /admin
+  // reachable if Entra is unavailable. Staff sign in with Entra ID (see
+  // lib/auth/entra.ts) and customers with their lead link or an emailed one.
+  // Older customer rows may still hold a hash from when they could set a
+  // password (until 2026-12-29); nothing accepts it.
   passwordHash: text("password_hash"),
   name: text("name").notNull(),
   role: text("role", { enum: ["rep", "admin", "customer"] }).notNull(),
@@ -433,8 +434,8 @@ export const adyenProcessedReports = pgTable("adyen_processed_reports", {
 
 // Short-lived, single-use passwordless login tokens for the customer role.
 // applicationId ties a signup token (from the lead page) to the specific
-// deal it should attach to; login tokens requested from /customer/login
-// have no applicationId (the customer may have multiple applications).
+// deal it should attach to. Everything mints one with an applicationId now; the
+// rows without one came from /customer/login's old email form.
 export const customerLoginTokens = pgTable("customer_login_tokens", {
   id: uuid("id").primaryKey().defaultRandom(),
   email: text("email").notNull(),

@@ -29,9 +29,12 @@ export type OnboardingModule = {
   // `withSignInOverride` must leave it alone. Exactly one module sets it: the
   // missing-details repair in `adyenModule`, whose whole point is reaching a
   // merchant who has paid and has no account yet (lib/leadDetails.ts). Without
-  // this the row would say "Create account to continue", which is both a dead
-  // end and the thing they are least willing to do.
+  // this the row would sign them in and leave them to find the missing field in
+  // the full onboarding form.
   publicCta?: boolean;
+  // The CTA is a GET with side effects, so render a plain <a>: next/link would
+  // prefetch it. Set only by `withSignInOverride`, for /lead/[token]/continue.
+  noPrefetch?: boolean;
   // AIO provisioning is under way and the row will change by itself within
   // minutes. The authenticated checklist re-renders on a timer while this is
   // set, so the merchant sees "Continue Verification" without reloading.
@@ -59,14 +62,15 @@ export type ChecklistNotice = {
 
 export function checklistNotice(
   app: MerchantApplication,
-  opts?: { billingHref?: string },
+  // `foodbuyLocked`: the public token host can't open Foodbuy before payment.
+  opts?: { billingHref?: string; foodbuyLocked?: boolean },
 ): ChecklistNotice | null {
   if (!hasSignedWithoutPaying(app.hubspotIds)) return null;
   return {
     title: "One step left: your bank details",
     body:
       "Thanks for signing your quote. We still need the bank account you'd like to pay from " +
-      "before we can create your account and open the rest of the steps below (Foodbuy is open now). It's the same " +
+      `before we can create your account and open the rest of the steps below${opts?.foodbuyLocked ? "" : " (Foodbuy is open now)"}. It's the same ` +
       "secure page you signed on, and it only takes a minute.",
     ...(opts?.billingHref ? { href: opts.billingHref, ctaLabel: "Enter Billing Details" } : {}),
   };
@@ -143,6 +147,8 @@ export const SHOW_PAYROLL_MODULE: boolean = false;
 // (OB_CALL_ADMIN_ONLY in obCall.ts; not imported, to keep this file's imports narrow).
 export const SHOW_OB_CALL_MODULE: boolean = false;
 
+export const BILLING_LOCK = { reason: "billing", message: "Available once your billing details are in" } as const;
+
 export function getOnboardingModules(
   app: MerchantApplication,
   opts?: OnboardingModulesOpts,
@@ -194,7 +200,7 @@ function applyLock(
   return {
     ...m,
     locked: signedWithoutPaying
-      ? { reason: "billing", message: "Available once your billing details are in" }
+      ? BILLING_LOCK
       : { reason: "quote", message: "Available after your quote is signed" },
   };
 }

@@ -122,7 +122,7 @@ export async function unlinkEntraAction(id: string): Promise<AdminUserSummary> {
   return rowToSummary(row);
 }
 
-// The ONLY remaining staff password is the admin breakglass at
+// The ONLY remaining password is the admin breakglass at
 // /login/breakglass — the way back into /admin when Entra is unreachable.
 // Reps have no password path at all, so setting one on a rep row would be
 // dead weight that only widens the credential surface.
@@ -137,8 +137,7 @@ export async function setBreakglassPasswordAction(id: string, password: string):
 }
 
 // Drops the breakglass password entirely, leaving Entra as the only way in.
-// Also how a rep's pre-Entra leftover password gets cleared. Staff only —
-// a customer's password is theirs to manage (setCustomerPasswordAction).
+// Also how a rep's pre-Entra leftover password gets cleared. Staff only.
 export async function clearBreakglassPasswordAction(id: string): Promise<void> {
   await requireAdmin();
   await db

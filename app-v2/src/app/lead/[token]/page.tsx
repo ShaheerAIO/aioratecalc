@@ -1,8 +1,9 @@
+import Link from "next/link";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { users } from "@/lib/db/schema";
-import { canClaimLeadAccount } from "@/lib/leadAccount";
-import { rowToApp } from "@/lib/storage/applicationRow";
+import { maskEmail } from "@/lib/leadAccount";
+import { rowToApp, type ApplicationRow } from "@/lib/storage/applicationRow";
 import { getLeadApplicationByToken, isQuoteLocked } from "@/lib/leadToken";
 import { checklistNotice, getOnboardingModules } from "@/lib/onboardingModules";
 import { canRepairFromLead, missingTenantFields } from "@/lib/leadDetails";
@@ -13,15 +14,43 @@ import MissingDetailsDialog from "@/components/customer/MissingDetailsDialog";
 import styles from "./lead.module.css";
 import shellStyles from "../../customer/customer.module.css";
 
+// The outcomes of /lead/[token]/continue that aren't a sign-in.
+async function signInNotice(outcome: string | undefined, row: ApplicationRow): Promise<{ title: string; body: string } | null> {
+  switch (outcome) {
+    case "sent": {
+      const [linked] = row.customerUserId
+        ? await db.select({ email: users.email }).from(users).where(eq(users.id, row.customerUserId)).limit(1)
+        : [];
+      // Masked: whoever holds the link hasn't proven the address is theirs.
+      const email = maskEmail(linked?.email ?? row.ownerContact?.email ?? "");
+      return { title: "Check Your Email", body: `We've emailed you a sign-in link at ${email}. It's good for 30 minutes.` };
+    }
+    case "no_email":
+      return {
+        title: "We Need Your Email",
+        body: "We don't have an email on file for you. Ask your AIO representative to add one, then use this link again.",
+      };
+    case "unavailable":
+      return { title: "We Can't Sign You In", body: "This account isn't available. Contact your AIO representative." };
+    case "failed":
+      return {
+        title: "We Couldn't Sign You In",
+        body: "Try again in a minute. If it keeps happening, contact your AIO representative.",
+      };
+    default:
+      return null;
+  }
+}
+
 // Public route — not matched by middleware.ts, no auth. The token itself
 // (validated here, server-side) is the only gate. This is the checklist host:
 // the quote it used to open on lives at /lead/[token]/quote.
 export default async function LeadPage({ params, searchParams }: {
   params: Promise<{ token: string }>;
-  searchParams: Promise<{ fix?: string }>;
+  searchParams: Promise<{ fix?: string; signin?: string }>;
 }) {
   const { token } = await params;
-  const { fix } = await searchParams;
+  const { fix, signin } = await searchParams;
   const lookup = await getLeadApplicationByToken(token);
 
   if (!lookup.ok) {
@@ -49,6 +78,21 @@ export default async function LeadPage({ params, searchParams }: {
     );
   }
 
+  // Where /lead/[token]/continue sends a merchant it didn't sign in.
+  const notice = lookup.row.quoteAcceptedAt ? await signInNotice(signin, lookup.row) : null;
+  if (notice) {
+    return (
+      <div className={styles.centered}>
+        <div className={styles.centeredInner}>
+          <h1 className={styles.title}>{notice.title}</h1>
+          <p className={styles.subtitle}>
+            {notice.body} <Link href={`/lead/${token}`}>Back to your checklist</Link>
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   // The merchant signs and pays on HubSpot, which never sends them back here
   // — so viewing this page is one of only two moments we can notice they did.
   // Records the acceptance and emails their account link when it fires; a
@@ -71,7 +115,7 @@ export default async function LeadPage({ params, searchParams }: {
   // missing something it can't touch (a legal address) would otherwise get a
   // CTA that leaves it just as stuck. Those fall through to the default
   // `${basePath}/edit`, which this host's sign-in override then turns into the
-  // account path, which is the honest answer for a repair this can't make.
+  // signed-in path, which is the honest answer for a repair this can't make.
   const repairable = canRepairFromLead(app);
   const missing = repairable ? missingTenantFields(app) : [];
 
@@ -90,15 +134,6 @@ export default async function LeadPage({ params, searchParams }: {
     hasQuote: hasQuoteBasis(app),
   });
 
-  // The emailed account link is one-shot, and /customer/login can't help an
-  // address with no account — so until a password exists, the post-payment
-  // rows go to account creation instead of a sign-in screen.
-  const customerUserId = lookup.row.customerUserId;
-  const [linked] = customerUserId
-    ? await db.select({ passwordHash: users.passwordHash }).from(users).where(eq(users.id, customerUserId)).limit(1)
-    : [];
-  const needsAccount = canClaimLeadAccount(Boolean(app.quoteAcceptedAt), linked ?? null);
-
   return (
     <div className={shellStyles.shell}>
       <div className={shellStyles.container}>
@@ -106,9 +141,9 @@ export default async function LeadPage({ params, searchParams }: {
         <p className={shellStyles.subtitle}>Here&apos;s what&apos;s left to finish setting up your account.</p>
         <OnboardingChecklistPanel
           modules={modules}
-          notice={checklistNotice(app, { billingHref: `${basePath}/quote` })}
-          signInHref={needsAccount ? `${basePath}/account` : "/customer/login"}
-          signInLabel={needsAccount ? "Create account to continue" : undefined}
+          notice={checklistNotice(app, { billingHref: `${basePath}/quote`, foodbuyLocked: true })}
+          // /continue only signs in after acceptance; null locks the rows until then.
+          signInHref={app.quoteAcceptedAt ? `${basePath}/continue` : null}
         />
         {missing.length > 0 && (
           <MissingDetailsDialog token={token} fields={missing} open={fix === "details"} />

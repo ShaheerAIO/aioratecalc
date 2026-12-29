@@ -24,7 +24,8 @@ deploying code that reads the new columns. The Vercel copy is a Secret and can't
   breakglass credential now, so it is load-bearing: override it with `SEED_ADMIN_PASSWORD` anywhere
   that isn't a local machine, or change it from `/admin/users` → "Change breakglass password".
 - Rep: `rep@aioapp.com` — **no password** (reps sign in with Entra). Exists for the debug role switcher.
-- Customer: `customer@aioapp.com` / `customer123` — at `/customer/login`.
+- Customer: `customer@aioapp.com` — **no password, and no sign-in form**. To get a customer session, accept
+  a quote and press Continue on its `/lead/[token]` page.
 
 **Bootstrapping a real staff roster:** sign in at `/login/breakglass` as the admin, then add each
 person at `/admin/users` using their Microsoft work-account address. Their first "Sign in with

@@ -5,7 +5,7 @@
 - **No CSS framework** — inline styles, dark theme CSS variables (`--bg: #0a0f1e`, `--accent: #f9674e`, etc.)
 - **AI:** Anthropic `claude-sonnet-4-6` called server-side via `ANTHROPIC_API_KEY` env var (never in localStorage)
 - **Database:** Postgres via Vercel Marketplace (Neon integration), project `aioapp1/aioratecalc`. ORM: Drizzle (`drizzle-orm` + `@neondatabase/serverless`).
-- **Auth:** NextAuth v5, JWT sessions. **Staff (rep/admin) sign in with Microsoft Entra ID** (`microsoft-entra-id`, OIDC) — see "Entra ID staff sign-in" below. Customers still use Credentials (magic link, or a password they set themselves); the only remaining staff password is the admin breakglass at `/login/breakglass`.
+- **Auth:** NextAuth v5, JWT sessions. **Staff (rep/admin) sign in with Microsoft Entra ID** (`microsoft-entra-id`, OIDC) — see "Entra ID staff sign-in" below. Customers use Credentials with a one-time token, minted by their lead link (`/lead/[token]/continue`) or emailed to them; they have no password (2026-12-29). The only password left is the admin breakglass at `/login/breakglass`.
 - **Storage:** all reads/writes go through Server Actions (`src/lib/actions/`) → `PostgresAdapter` (`src/lib/storage/postgresAdapter.ts`). `LocalStorageAdapter` was deleted in Phase 1.5 — nothing in the running app touches `localStorage` for application/settings data anymore.
 - **Adyen:** EasyOB no longer creates Adyen accounts. As of 2026-09-23 the ONLY way a merchant gets one is through **AIO's own dashboard API** (`adapters/aioDashboard.ts`), which creates the tenant, the location, and mints an Adyen hosted-onboarding link already wired to the right tenant. EasyOB's own legal-entity/account-holder/business-line chain was deleted: it produced balance accounts that were misnamed and unlinked from AIO's tenant graph. The merchant still fills SSN/bank/EIN on Adyen's hosted page. EasyOB keeps ONE direct Adyen dependency — the read-only **settlement report** download that feeds the P&L (`adapters/adyenReports.ts`).
   - **2026-11-19 attribution fix:** settlement-report rows are attributed to a tenant by the payment's own `businessId` (Metadata; then `traceId`, then Merchant Reference `{n}-prod`), NOT by the `prod-{n}` store. Store number != tenant for ~78% of stores (only 18 of 82 matched on 30 days of live data). Data ingested before this fix was misattributed; processed files need a re-ingest. Rows with no source count as `unattributedTenantRows`.
@@ -15,7 +15,7 @@
 ## Roles & the role-scoped margin model (Phase 1.5)
 Three roles: **Customer** (no account — tokenized links only), **Rep**, **Admin**. `middleware.ts` guards `/rep/*` (rep or admin) and `/admin/*` (admin only) using NextAuth sessions. Roles live in `users.role` and are set by an admin at `/admin/users` — **not** derived from Entra groups or app roles (see "Entra ID staff sign-in").
 
-**Deleting accounts (`/admin/users`, 2026-11-02):** `deleteStaffUserAction` hard-deletes a rep/admin. Any applications they own must first move to another staff user (`owner_user_id` is a required FK), and the admin picks who in the UI. `deleteCustomerUserAction` deletes a customer login, unlinks `customer_user_id` from their applications, and drops every login token for that email so an old magic link can't recreate the account. Both also clear `updated_by_user_id` on the policy tables and run as a single `db.batch`. Both touch the local DB only: HubSpot and the AIO dashboard are left alone.
+**Deleting accounts (`/admin/users`, 2026-11-02):** `deleteStaffUserAction` hard-deletes a rep/admin. Any applications they own must first move to another staff user (`owner_user_id` is a required FK), and the admin picks who in the UI. `deleteCustomerUserAction` deletes a customer login, unlinks `customer_user_id` from their applications, and drops every login token for that email so an old magic link can't recreate the account. The merchant's lead link still can (`/lead/[token]/continue`); disable the account to lock someone out. Both also clear `updated_by_user_id` on the policy tables and run as a single `db.batch`. Both touch the local DB only: HubSpot and the AIO dashboard are left alone.
 
 **Reassigning an account's rep (2026-12-03):** an admin changes `merchant_applications.owner_user_id` from the "Rep (commission)" dropdown in the account detail (`reassignApplicationOwnerAction`, admin-only; target must be an enabled rep/admin). After the local write it mirrors the change onto the HubSpot deal's `hubspot_owner_id` (new rep's `users.email` → `findOwnerByEmail` → `setDealOwner`), best-effort: no deal, a rep who isn't a HubSpot user, or a failed PATCH leaves the local change in place and the admin sees a warning under the dropdown. It writes the owner on adopted deals too: an admin choosing the rep is deliberate. Not live-verified yet. Nothing else moves the owner of an existing row: `saveApplicationAction` keeps the stored owner over the browser's, and `PostgresAdapter.saveApplication` checks a rep against the *stored* owner, so a stale tab can't revert a reassignment and the old rep can't write the account any more.
 
@@ -45,7 +45,7 @@ app-v2/src/
     storageInterface.ts      ← IStorage interface, scoped by { userId, role }
     postgresAdapter.ts       ← server-only IStorage impl (the only one — LocalStorageAdapter is gone)
   lib/auth.ts                ← NextAuth instance — Node-only. MicrosoftEntraID (staff) + Credentials
-                                 (customer magic link / password, admin breakglass), DB-backed
+                                 (customer magic link, admin breakglass), DB-backed
   lib/auth.config.ts         ← edge-safe NextAuth config (no DB imports) — used by middleware.ts
   lib/auth/
     getEffectiveRole.ts      ← the one place that resolves "who's asking" (real session or debug
@@ -155,6 +155,8 @@ app-v2/src/
                                  its own (the nav is capped at 4 items). See RevenuePanel.
     lead/[token]/             ← PUBLIC customer checklist + quote (no auth, token-gated). NO statement
                                  upload since 2026-10-13 — see the constraint below
+    lead/[token]/continue/    ← GET — PUBLIC. Signs the merchant in from their lead link, once the
+                                 quote is accepted. Has side effects: never prefetch it. See auth.md
     lead/[token]/confirm/     ← PUBLIC. THE CONFIRMATION STEP (2026-10-15) — the merchant checks and
                                  corrects what AIO holds about them, and confirming is what BUILDS the
                                  HubSpot quote. Nothing publishes at link-send any more. Volume and

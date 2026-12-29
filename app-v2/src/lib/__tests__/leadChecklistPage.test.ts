@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { ReactNode } from "react";
-import type { OnboardingModule } from "@/lib/onboardingModules";
+import type { ChecklistNotice, OnboardingModule } from "@/lib/onboardingModules";
+import { withSignInOverride } from "@/components/customer/OnboardingChecklistPanel";
 import { EMPTY_HUBSPOT_IDS } from "@/types/merchant";
 
 // The token checklist host (/lead/[token]/page.tsx). Exercised as a plain
@@ -72,19 +73,28 @@ function baseRow(extra: Partial<Row> = {}): Row {
 // Depth-first search through a returned React element tree for the first
 // `modules` prop it finds — i.e. OnboardingChecklistPanel's. Walks
 // `.props.children`, which may be a single element, an array, or a string.
-function findModules(node: unknown): OnboardingModule[] | null {
+type PanelProps = { modules?: OnboardingModule[]; signInHref?: string | null; notice?: ChecklistNotice | null; children?: ReactNode };
+function findPanelProps(node: unknown): PanelProps | null {
   if (!node || typeof node !== "object") return null;
   if (Array.isArray(node)) {
     for (const child of node) {
-      const found = findModules(child);
+      const found = findPanelProps(child);
       if (found) return found;
     }
     return null;
   }
-  const el = node as { props?: { modules?: OnboardingModule[]; children?: ReactNode } };
-  if (el.props?.modules) return el.props.modules;
-  if (el.props?.children !== undefined) return findModules(el.props.children);
+  const el = node as { props?: PanelProps };
+  if (el.props?.modules) return el.props;
+  if (el.props?.children !== undefined) return findPanelProps(el.props.children);
   return null;
+}
+const findModules = (node: unknown) => findPanelProps(node)?.modules ?? null;
+
+/** The strings in a returned element tree, in order. */
+function textOf(node: unknown): string {
+  if (typeof node === "string") return node;
+  if (Array.isArray(node)) return node.map(textOf).join("");
+  return node && typeof node === "object" ? textOf((node as { props?: PanelProps }).props?.children) : "";
 }
 
 function moduleFor(modules: OnboardingModule[], key: string): OnboardingModule {
@@ -93,8 +103,8 @@ function moduleFor(modules: OnboardingModule[], key: string): OnboardingModule {
   return m;
 }
 
-const page = (token = TOKEN, fix?: string) =>
-  LeadPage({ params: Promise.resolve({ token }), searchParams: Promise.resolve({ fix }) });
+const page = (token = TOKEN, fix?: string, signin?: string) =>
+  LeadPage({ params: Promise.resolve({ token }), searchParams: Promise.resolve({ fix, signin }) });
 
 beforeEach(() => {
   hasQuoteBasis.mockReset();
@@ -154,9 +164,36 @@ describe("basePath", () => {
         expect(m.href).toBe(quoteRoute);
         continue;
       }
-      if (m.href === "/customer/login") continue; // explicit sign-in override is fine
       expect(m.href.startsWith(quoteRoute)).toBe(false);
     }
+  });
+});
+
+describe("the sign-in override", () => {
+  it("points at this link's own /continue", async () => {
+    row = baseRow({ quoteAcceptedAt: new Date("2026-08-10T00:00:00.000Z") });
+    expect(findPanelProps(await page("tok-xyz"))!.signInHref).toBe("/lead/tok-xyz/continue");
+  });
+
+  // Foodbuy opens once the quote is signed, before it's paid, but this link
+  // can't sign in until acceptance. So here the row is locked, and the banner
+  // must not say otherwise.
+  it("locks Foodbuy while the quote is signed but not paid", async () => {
+    row = baseRow({
+      ownerContact: { email: "ana@tortapalace.com" },
+      quoteLines: [{ name: "POS", hubspotProductId: "1", qty: 1, unitPrice: 100, billingFrequency: "monthly" }],
+      hubspotIds: {
+        ...EMPTY_HUBSPOT_IDS, quoteId: "q1", quoteLink: "https://q.test/1",
+        publishedAt: "2026-08-01T00:00:00.000Z", esignStatus: "SIGNED", syncedAt: NOW.toISOString(),
+      },
+    });
+    const { modules, signInHref, notice } = findPanelProps(await page())!;
+    expect(signInHref).toBeNull();
+    expect(moduleFor(modules!, "foodbuy").locked).toBeUndefined(); // open for a signed-in merchant
+    const shown = withSignInOverride(modules!, signInHref);
+    expect(moduleFor(shown, "foodbuy").locked).toEqual({ reason: "billing", message: "Available once your billing details are in" });
+    expect(moduleFor(shown, "quote")).toBe(moduleFor(modules!, "quote"));
+    expect(notice!.body).not.toContain("Foodbuy");
   });
 });
 
@@ -178,7 +215,7 @@ describe("the missing-details repair", () => {
     ...extra,
   });
 
-  it("points the Adyen row at the dialog, NOT at account creation", async () => {
+  it("points the Adyen row at the dialog, NOT at the sign-in", async () => {
     row = paid();
     const modules = findModules(await page())!;
     const adyen = moduleFor(modules, "adyen");
@@ -204,7 +241,7 @@ describe("the missing-details repair", () => {
   });
 
   // A row missing something the dialog can't touch would get a CTA that leaves
-  // it exactly as stuck, so it falls through to the account path instead.
+  // it exactly as stuck, so it falls through to the signed-in path instead.
   it("does NOT offer the dialog when something unrepairable is also missing", async () => {
     row = paid({
       business: {
@@ -228,6 +265,44 @@ describe("invalid / expired links", () => {
     row = baseRow({ customerLinkExpiresAt: new Date("2020-01-01T00:00:00.000Z") });
     const el = await page();
     expect(JSON.stringify(el)).toContain("Link Expired");
+  });
+
+  it("never expires once the quote is accepted", async () => {
+    row = baseRow({
+      customerLinkExpiresAt: new Date("2020-01-01T00:00:00.000Z"),
+      quoteAcceptedAt: new Date("2019-12-20T00:00:00.000Z"),
+    });
+    expect(findModules(await page())).not.toBeNull();
+  });
+});
+
+// Where /lead/[token]/continue sends a merchant it didn't sign in.
+describe("the sign-in outcomes", () => {
+  const accepted = () => baseRow({
+    quoteAcceptedAt: new Date("2026-08-15T00:00:00.000Z"),
+    ownerContact: { email: "ana@tortapalace.com" },
+  });
+
+  it("says a link was emailed, with the address masked", async () => {
+    row = accepted();
+    const el = await page(TOKEN, undefined, "sent");
+    expect(textOf(el)).toContain("a•••@tortapalace.com");
+    expect(textOf(el)).not.toContain("ana@tortapalace.com");
+    expect(findModules(el)).toBeNull();
+  });
+
+  it("explains each refusal", async () => {
+    row = accepted();
+    expect(textOf(await page(TOKEN, undefined, "no_email"))).toContain("Ask your AIO representative to add one");
+    expect(textOf(await page(TOKEN, undefined, "unavailable"))).toContain("Contact your AIO representative");
+    expect(textOf(await page(TOKEN, undefined, "failed"))).toContain("Try again in a minute");
+  });
+
+  it("ignores an unknown outcome, and any outcome before acceptance", async () => {
+    row = accepted();
+    expect(findModules(await page(TOKEN, undefined, "constructor"))).not.toBeNull();
+    row = baseRow();
+    expect(findModules(await page(TOKEN, undefined, "sent"))).not.toBeNull();
   });
 });
 

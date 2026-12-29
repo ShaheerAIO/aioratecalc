@@ -13,7 +13,7 @@ import styles from "./MissingDetailsDialog.module.css";
  *
  * It asks for the missing fields and NOTHING else. The full onboarding form
  * (/customer/applications/[id]/edit) is ~20 boxes behind a login; a merchant
- * who has already paid should not have to find a password to type one phone
+ * who has already paid should not have to sign in to type one phone
  * number, and must never be sent anywhere that could look like re-entering
  * payment details.
  *

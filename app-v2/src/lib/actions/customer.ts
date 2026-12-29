@@ -1,15 +1,7 @@
 "use server";
 
-import { randomUUID } from "crypto";
-import { hash } from "bcryptjs";
-import { eq, sql } from "drizzle-orm";
-import { AuthError } from "next-auth";
-import { signIn } from "@/lib/auth";
 import { getCustomerSession } from "@/lib/auth/getCustomerSession";
-import { db } from "@/lib/db/client";
-import { customerLoginTokens, users } from "@/lib/db/schema";
 import { postgresStorage } from "@/lib/storage/postgresAdapter";
-import { sendMagicLinkEmail, type SendMagicLinkResult } from "@/lib/adapters/email";
 import {
   checkEnvironment,
   createCheckCompany,
@@ -35,61 +27,10 @@ import type {
   MerchantApplication, BusinessInfo, OwnerContact, ProcessingInfo, AgreementInfo, CustomerSafeQuote,
 } from "@/types/merchant";
 
-const LOGIN_TOKEN_TTL_MINUTES = 30;
-
 async function requireCustomer(): Promise<{ userId: string }> {
   const session = await getCustomerSession();
   if (!session) throw new Error("Not authenticated");
   return session;
-}
-
-// Returning-visitor login (no specific application context). Deliberately
-// does NOT create a new user for an unknown/non-customer email — avoids
-// orphan accounts and email enumeration from a bare login screen. Always
-// responds the same way regardless of whether the email matched.
-export async function requestCustomerLoginAction(email: string): Promise<SendMagicLinkResult> {
-  // Case-insensitive, like authorize(). The token carries the row's own email,
-  // so the link resolves to this account and not to whatever case was typed.
-  const [user] = await db.select().from(users)
-    .where(sql`lower(${users.email}) = ${email.trim().toLowerCase()}`).limit(1);
-  if (!user || user.role !== "customer" || user.disabledAt) {
-    return { sent: true, devUrl: null };
-  }
-
-  const token = randomUUID();
-  const expiresAt = new Date(Date.now() + LOGIN_TOKEN_TTL_MINUTES * 60 * 1000);
-  await db.insert(customerLoginTokens).values({ email: user.email, token, expiresAt });
-
-  const base = process.env.NEXT_PUBLIC_BASE_URL || "http://localhost:3000";
-  return sendMagicLinkEmail(user.email, `${base}/api/customer/verify?token=${token}`);
-}
-
-// Password sign-in for customers who've set one — skips the magic-link round
-// trip entirely. Customers without a password yet should use the "email me
-// a link" path on /customer/login instead.
-export async function customerLoginAction(formData: FormData): Promise<string | undefined> {
-  try {
-    await signIn("credentials", {
-      email: formData.get("email"),
-      password: formData.get("password"),
-      // Restricts this form to customer rows — staff have no password login
-      // (Entra) beyond the unlisted admin breakglass. See lib/auth.ts.
-      scope: "customer",
-      redirectTo: "/customer",
-    });
-  } catch (error) {
-    if (error instanceof AuthError) return "Invalid email or password";
-    throw error; // rethrow the internal NEXT_REDIRECT "error" so navigation still happens
-  }
-}
-
-// Lets an already-authenticated customer set (or change) their password, so
-// future sign-ins don't require requesting a fresh magic link every time.
-export async function setCustomerPasswordAction(password: string): Promise<void> {
-  const { userId } = await requireCustomer();
-  if (password.length < 8) throw new Error("Password must be at least 8 characters");
-  const passwordHash = await hash(password, 10);
-  await db.update(users).set({ passwordHash }).where(eq(users.id, userId));
 }
 
 export async function listMyApplicationsAction(): Promise<MerchantApplication[]> {
@@ -433,7 +374,7 @@ async function refreshHubspotBilling(
     // The subscription we just read IS the merchant's acceptance — they signed
     // and authorized the mandate on HubSpot's hosted quote. A customer who
     // already has an account normally got here BECAUSE acceptance was detected,
-    // so this is usually a no-op; it matters for the one who set a password
+    // so this is usually a no-op; it matters for the one who got in
     // from an earlier link and then paid.
     return await applyDetectedAcceptance(refreshed);
   } catch (err) {

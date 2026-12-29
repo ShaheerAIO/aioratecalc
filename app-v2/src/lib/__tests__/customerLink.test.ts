@@ -9,6 +9,7 @@ const slot = (over: Partial<CustomerLinkSlot> = {}): CustomerLinkSlot => ({
   customerLinkToken: null,
   customerLinkPurpose: null,
   customerLinkExpiresAt: null,
+  quoteAcceptedAt: null,
   ...over,
 });
 
@@ -51,6 +52,22 @@ describe("resolveLeadLinkIssue — preserving a live quote link", () => {
         NOW
       )
     ).toEqual({ reuse: true, token: "tok-edge" });
+  });
+});
+
+// An accepted application's link never expires (getLeadApplicationByToken), so
+// replacing an "expired" one would kill the merchant's working sign-in.
+describe("resolveLeadLinkIssue — an accepted application", () => {
+  it("reuses the token however long ago it expired", () => {
+    expect(
+      resolveLeadLinkIssue(
+        slot({
+          customerLinkToken: "tok-accepted", customerLinkPurpose: "lead_upload",
+          customerLinkExpiresAt: iso(-90 * DAY), quoteAcceptedAt: iso(-80 * DAY),
+        }),
+        NOW
+      )
+    ).toEqual({ reuse: true, token: "tok-accepted" });
   });
 });
 

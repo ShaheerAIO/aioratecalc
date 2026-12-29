@@ -35,23 +35,6 @@
   margin: 0 0 var(--space-xl);
 }
 
-.headerRow {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-md);
-}
-
-.accountLink {
-  font-size: 0.8rem;
-  color: var(--ink-3);
-  text-decoration: none;
-  white-space: nowrap;
-  padding-top: var(--space-2xs);
-}
-
-.accountLink:hover { color: var(--accent-text); }
-
 /* ---------- Application list (panel + rows) ---------- */
 
 .panel {

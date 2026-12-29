@@ -29,7 +29,9 @@ export default function ModuleChecklist({ modules }: { modules: OnboardingModule
             {isLocked ? (
               <span className={styles.lockedNote}>{m.locked!.message}</span>
             ) : (
-              m.href && (
+              m.href && (m.noPrefetch ? (
+                <a href={m.href} className={styles.cta}>{m.ctaLabel || "Continue"}</a>
+              ) : (
                 <Link
                   href={m.href}
                   target={isExternal(m.href) ? "_blank" : undefined}
@@ -38,7 +40,7 @@ export default function ModuleChecklist({ modules }: { modules: OnboardingModule
                 >
                   {m.ctaLabel || "Continue"}
                 </Link>
-              )
+              ))
             )}
           </div>
         );

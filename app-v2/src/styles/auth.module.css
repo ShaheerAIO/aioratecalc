@@ -1,5 +1,5 @@
 /* Hallmark · genre: modern-minimal · macrostructure: Auth (single centered card)
- * Shared between /login and /customer/login
+ * Shared between /login, /login/breakglass and /customer/login
  */
 
 .page {
@@ -98,25 +98,6 @@
   line-height: 1.5;
 }
 
-.success {
-  font-size: 0.88rem;
-  color: var(--success);
-  line-height: 1.6;
-}
-
-.devNote {
-  font-size: 0.78rem;
-  color: var(--ink-3);
-  padding: var(--space-sm) var(--space-md);
-  background: var(--paper);
-  border: 1px solid var(--rule);
-  border-radius: var(--radius-sm);
-  word-break: break-all;
-  margin-top: var(--space-md);
-}
-
-.devNote a { color: var(--accent-text); }
-
 .button {
   width: 100%;
   padding: var(--space-sm);
@@ -138,20 +119,6 @@
 .button:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
-}
-
-.switchLink {
-  display: block;
-  width: 100%;
-  text-align: center;
-  font-size: 0.8rem;
-  color: var(--ink-3);
-  margin-top: var(--space-md);
-  cursor: pointer;
-  background: none;
-  border: none;
-  padding: 0;
-  font-family: var(--font-body);
 }
 
 /* Microsoft-branded sign-in button — the dark variant from Microsoft's
@@ -189,5 +156,3 @@
   flex: none;
   display: block;
 }
-
-.switchLink:hover { color: var(--accent-text); }

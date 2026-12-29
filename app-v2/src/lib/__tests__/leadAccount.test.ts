@@ -1,58 +1,77 @@
 import { describe, expect, it } from "vitest";
-import { canClaimLeadAccount, decideLeadAccountClaim } from "@/lib/leadAccount";
+import { decideLeadSignIn, maskEmail } from "@/lib/leadAccount";
 
-const user = (over: Partial<Parameters<typeof decideLeadAccountClaim>[0]["existingUser"] & object> = {}) => ({
-  id: "u1",
-  email: "ana@tortapalace.com",
-  role: "customer",
-  passwordHash: null,
-  disabledAt: null,
-  ...over,
+type Input = Parameters<typeof decideLeadSignIn>[0];
+const user = (over: Partial<NonNullable<Input["linkedUser"]>> = {}) => ({
+  id: "u1", email: "ana@tortapalace.com", role: "customer", disabledAt: null, ...over,
+});
+const decide = (over: Partial<Input> = {}) => decideLeadSignIn({
+  accepted: true, linkedUser: null, hasOtherApplications: false,
+  ownerEmail: "ana@tortapalace.com", emailMatches: [], ...over,
 });
 
-describe("decideLeadAccountClaim", () => {
-  it("refuses before the quote is accepted", () => {
-    expect(decideLeadAccountClaim({ accepted: false, linkedUser: null, existingUser: null }).kind).toBe("not_accepted");
+describe("decideLeadSignIn", () => {
+  it("refuses before the quote is accepted, whoever is linked", () => {
+    expect(decide({ accepted: false })).toEqual({ kind: "not_accepted" });
+    expect(decide({ accepted: false, linkedUser: user(), emailMatches: [user()] })).toEqual({ kind: "not_accepted" });
   });
 
-  it("creates an account when nobody owns the application or the email", () => {
-    expect(decideLeadAccountClaim({ accepted: true, linkedUser: null, existingUser: null }).kind).toBe("create");
+  describe("with a linked account", () => {
+    it("signs in to it, by its own email rather than the owner's", () => {
+      const linked = user({ email: "Billing@TortaPalace.com" });
+      expect(decide({ linkedUser: linked, emailMatches: [linked] }))
+        .toEqual({ kind: "sign_in", email: "Billing@TortaPalace.com" });
+    });
+
+    it("signs in even with no owner email on file", () => {
+      expect(decide({ linkedUser: user(), emailMatches: [user()], ownerEmail: null }).kind).toBe("sign_in");
+    });
+
+    it("emails a link instead when the account has other applications", () => {
+      expect(decide({ linkedUser: user(), emailMatches: [user()], hasOtherApplications: true }))
+        .toEqual({ kind: "email_link", email: "ana@tortapalace.com" });
+    });
+
+    it("emails a link instead when a second account shares the address in another case", () => {
+      const twin = user({ id: "u2", email: "Ana@TortaPalace.com" });
+      expect(decide({ linkedUser: user(), emailMatches: [twin, user()] }).kind).toBe("email_link");
+    });
+
+    it("refuses a disabled or staff account, or one sharing its address with either", () => {
+      for (const bad of [{ disabledAt: new Date() }, { role: "rep" }, { role: "admin" }]) {
+        expect(decide({ linkedUser: user(bad), emailMatches: [user(bad)] })).toEqual({ kind: "unavailable" });
+        expect(decide({ linkedUser: user(), emailMatches: [user(), user({ id: "u2", ...bad })] })).toEqual({ kind: "unavailable" });
+      }
+    });
   });
 
-  it("refuses an email someone else owns, even with no password on it", () => {
-    expect(decideLeadAccountClaim({ accepted: true, linkedUser: null, existingUser: user() }).kind).toBe("email_taken");
-  });
+  describe("with no linked account", () => {
+    it("creates one when nobody has the owner email", () => {
+      expect(decide({ ownerEmail: " Ana@TortaPalace.com " })).toEqual({ kind: "create", email: "ana@tortapalace.com" });
+    });
 
-  it("sets a password on the linked account that never got one", () => {
-    const linked = user();
-    expect(decideLeadAccountClaim({ accepted: true, linkedUser: linked, existingUser: linked }))
-      .toEqual({ kind: "set_password", userId: "u1", email: "ana@tortapalace.com" });
-  });
+    it("never signs in to an existing account on that email, only emails it", () => {
+      expect(decide({ emailMatches: [user({ email: "Ana@TortaPalace.com" })] }))
+        .toEqual({ kind: "email_link", email: "Ana@TortaPalace.com" });
+    });
 
-  it("never resets a password that already exists", () => {
-    const linked = user({ passwordHash: "hash" });
-    expect(decideLeadAccountClaim({ accepted: true, linkedUser: linked, existingUser: linked }).kind).toBe("has_account");
-  });
+    it("refuses when that email is a staff or disabled account", () => {
+      expect(decide({ emailMatches: [user({ role: "rep" })] })).toEqual({ kind: "unavailable" });
+      expect(decide({ emailMatches: [user({ role: "admin" })] })).toEqual({ kind: "unavailable" });
+      expect(decide({ emailMatches: [user({ disabledAt: new Date() })] })).toEqual({ kind: "unavailable" });
+    });
 
-  it("refuses a typed email that belongs to a different account than the linked one", () => {
-    expect(decideLeadAccountClaim({
-      accepted: true,
-      linkedUser: user(),
-      existingUser: user({ id: "u2", email: "other@x.com" }),
-    }).kind).toBe("email_taken");
-  });
-
-  it("does not touch a disabled or non-customer linked row", () => {
-    expect(decideLeadAccountClaim({ accepted: true, linkedUser: user({ disabledAt: new Date() }), existingUser: null }).kind).toBe("has_account");
-    expect(decideLeadAccountClaim({ accepted: true, linkedUser: user({ role: "rep" }), existingUser: null }).kind).toBe("has_account");
+    it("refuses with no email on file", () => {
+      expect(decide({ ownerEmail: null })).toEqual({ kind: "no_email" });
+      expect(decide({ ownerEmail: "  " })).toEqual({ kind: "no_email" });
+    });
   });
 });
 
-describe("canClaimLeadAccount", () => {
-  it("offers account creation only after acceptance and while no password exists", () => {
-    expect(canClaimLeadAccount(false, null)).toBe(false);
-    expect(canClaimLeadAccount(true, null)).toBe(true);
-    expect(canClaimLeadAccount(true, { passwordHash: null })).toBe(true);
-    expect(canClaimLeadAccount(true, { passwordHash: "hash" })).toBe(false);
+describe("maskEmail", () => {
+  it("keeps the first letter and the domain", () => {
+    expect(maskEmail("ana@tortapalace.com")).toBe("a•••@tortapalace.com");
+    expect(maskEmail("not-an-email")).toBe("•••");
+    expect(maskEmail("")).toBe("•••");
   });
 });

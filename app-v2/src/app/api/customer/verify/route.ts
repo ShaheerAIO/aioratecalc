@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { AuthError } from "next-auth";
 import { signIn } from "@/lib/auth";
 import { db } from "@/lib/db/client";
-import { customerLoginTokens, users } from "@/lib/db/schema";
+import { customerLoginTokens, merchantApplications } from "@/lib/db/schema";
 
 // Public — clicked as a plain GET navigation from an email client. Naturally
 // outside middleware.ts's matcher (lives under /api/customer, not /customer).
@@ -17,22 +17,28 @@ export async function GET(req: NextRequest) {
     : [];
 
   if (!row || row.usedAt || row.expiresAt.getTime() < Date.now()) {
-    return NextResponse.redirect(new URL("/customer/login?error=expired", req.url));
+    return NextResponse.redirect(new URL(await deadLinkPath(row?.applicationId), req.url));
   }
 
-  const appDest = row.applicationId ? `/customer/applications/${row.applicationId}` : "/customer";
-  // Customers who haven't set a password yet get routed through set-password
-  // first, so they stop needing a fresh magic link on every subsequent visit.
-  // Case-insensitive, matching authorize()'s lookup of the same token.
-  const [existingUser] = await db.select({ passwordHash: users.passwordHash }).from(users)
-    .where(sql`lower(${users.email}) = ${row.email.trim().toLowerCase()}`).limit(1);
-  const dest = existingUser?.passwordHash ? appDest : `/customer/set-password?next=${encodeURIComponent(appDest)}`;
+  const dest = row.applicationId ? `/customer/applications/${row.applicationId}` : "/customer";
   try {
     await signIn("credentials", { magicToken: token, redirectTo: dest });
   } catch (error) {
     if (error instanceof AuthError) {
-      return NextResponse.redirect(new URL("/customer/login?error=invalid", req.url));
+      return NextResponse.redirect(new URL(await deadLinkPath(row.applicationId), req.url));
     }
     throw error; // the internal NEXT_REDIRECT "error" — rethrow so navigation happens
   }
+}
+
+// Merchants go back to old emails, so a used or expired link for an accepted
+// application leads to its lead page (2026-12-29). It never signs in from here:
+// /lead/[token]/continue decides that by its own rules.
+async function deadLinkPath(applicationId: string | null | undefined): Promise<string> {
+  const [app] = applicationId
+    ? await db.select().from(merchantApplications).where(eq(merchantApplications.id, applicationId)).limit(1)
+    : [];
+  return app?.quoteAcceptedAt && app.customerLinkPurpose === "lead_upload" && app.customerLinkToken
+    ? `/lead/${app.customerLinkToken}`
+    : "/customer/login";
 }

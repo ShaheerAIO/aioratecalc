@@ -77,7 +77,6 @@ export default function LeadQuoteView({
   const [email, setEmail]         = useState(contactEmail || "");
   const [accepting, setAccepting] = useState(false);
   const [accepted, setAccepted]   = useState(alreadyAccepted);
-  const [resent, setResent]       = useState(false);
   const [devUrl, setDevUrl]       = useState<string | null>(null);
   const [error, setError]         = useState<string | null>(null);
 
@@ -139,15 +138,10 @@ export default function LeadQuoteView({
     }
   };
 
-  // Rate-only only. Accepting and re-requesting the sign-in email are the same
-  // call: that route records acceptance once and issues a fresh
-  // 30-minute login token every time, so a customer who let theirs expire has
-  // a way back in from this page.
+  // Rate-only only: records the acceptance.
   const accept = async () => {
     if (!email) return;
-    const wasAccepted = accepted;
     setAccepting(true);
-    setResent(false);
     setError(null);
     try {
       const res = await fetch(`/api/lead/${token}/accept`, {
@@ -159,7 +153,6 @@ export default function LeadQuoteView({
       if (!res.ok) throw new Error(data.error || "Could not accept the quote");
       setAccepted(true);
       setDevUrl(data.devUrl || null);
-      if (wasAccepted) setResent(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not accept the quote");
     }
@@ -230,55 +223,28 @@ export default function LeadQuoteView({
 
         {!panelRedundant && <div className={styles.panel}>
           {accepted ? (
-            // Two quite different "done" states share this branch. A rate-only
-            // merchant accepted with the form below and needs their login link
-            // (and a way to re-request it). Everyone else signed on HubSpot,
-            // and their link was emailed the moment we saw the payment.
-            canAcceptHere ? (
-              <div>
-                <p className={styles.acceptSuccess}>
-                  {resent
-                    ? "New link sent. Check your email to finish setting up your account."
-                    : "Quote accepted. Check your email for a link to finish setting up your account."}
-                </p>
-                {devUrl && (
-                  <div className={styles.devUrl}>
-                    Dev mode (no email configured): <a href={devUrl}>{devUrl}</a>
-                  </div>
-                )}
-                <p className={styles.panelText}>
-                  That link is good for 30 minutes. If it expired or never arrived, we&apos;ll send another.
-                </p>
-                <div className={styles.acceptRow}>
-                  <input
-                    type="email" value={email} onChange={e => setEmail(e.target.value)}
-                    placeholder="you@business.com"
-                    className={styles.acceptInput}
-                  />
-                  <button
-                    onClick={accept}
-                    disabled={!email || accepting}
-                    className={styles.acceptBtn}
-                  >
-                    {accepting ? "Sending…" : "Email Me a New Link"}
-                  </button>
-                </div>
-                {error && <div className={styles.acceptError}>{error}</div>}
+            // A rate-only merchant accepted with the form below; everyone else
+            // signed and paid on HubSpot. Both continue through
+            // /lead/[token]/continue, which signs them in from this link.
+            <div>
+              <p className={styles.acceptSuccess}>
+                {canAcceptHere
+                  ? "Quote accepted."
+                  : "You're all set — this quote is signed and your billing is in."}
+              </p>
+              <p className={styles.panelText}>
+                Continue to finish onboarding. You can come back to this link any time to pick up
+                where you left off.
+              </p>
+              <div className={styles.acceptRow}>
+                <a href={`/lead/${token}/continue`} className={styles.acceptBtn}>Continue →</a>
               </div>
-            ) : (
-              <div>
-                <p className={styles.acceptSuccess}>
-                  You&apos;re all set — this quote is signed and your billing is in.
-                </p>
-                <p className={styles.panelText}>
-                  We&apos;ve emailed you a link to set up your account and finish onboarding. If it
-                  expired, you can request a new one from the sign-in page.
-                </p>
-                <div className={styles.acceptRow}>
-                  <a href="/customer/login" className={styles.acceptBtn}>Sign In →</a>
+              {devUrl && (
+                <div className={styles.devUrl}>
+                  Dev mode (no email configured): <a href={devUrl}>{devUrl}</a>
                 </div>
-              </div>
-            )
+              )}
+            </div>
           ) : signedWithoutPaying ? (
             // Signed, not paid. The two happen on the same HubSpot page but
             // are separate acts, and only the second one accepts the quote —

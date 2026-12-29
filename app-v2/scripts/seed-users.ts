@@ -16,8 +16,8 @@ async function main() {
   // row doubles as the breakglass account that bootstraps a fresh environment
   // — sign in at /login/breakglass, then add the real staff roster.
   //
-  // rep@aioapp.com gets NO password: reps have no password path at all now, so
-  // one would be inert. The admin's is the breakglass credential and must be
+  // rep@ and customer@aioapp.com get NO password: neither role has a password
+  // path at all now, so one would be inert. The admin's is the breakglass credential and must be
   // overridden (SEED_ADMIN_PASSWORD) anywhere that isn't a local machine.
   const adminPassword = process.env.SEED_ADMIN_PASSWORD || "admin123";
   if (!process.env.SEED_ADMIN_PASSWORD) {
@@ -28,7 +28,7 @@ async function main() {
   const seeds = [
     { email: "admin@aioapp.com", name: "AIO Admin", role: "admin" as const, password: adminPassword },
     { email: "rep@aioapp.com", name: "AIO Rep", role: "rep" as const, password: null },
-    { email: "customer@aioapp.com", name: "AIO Customer", role: "customer" as const, password: "customer123" },
+    { email: "customer@aioapp.com", name: "AIO Customer", role: "customer" as const, password: null },
   ];
 
   for (const seed of seeds) {

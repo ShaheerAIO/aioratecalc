@@ -519,7 +519,7 @@ export function AccountsDashboard({
   // The merchant's live quote link, for "Copy quote link" under More actions.
   const quoteLinkToken = selected && canManageSelected && !selected.quoteStatus
     && selected.customerLinkPurpose === "lead_upload" && selected.customerLinkToken
-    && (!selected.customerLinkExpiresAt || new Date(selected.customerLinkExpiresAt).getTime() > now)
+    && (!!selected.quoteAcceptedAt || !selected.customerLinkExpiresAt || new Date(selected.customerLinkExpiresAt).getTime() > now)
     ? selected.customerLinkToken
     : null;
   const canCloseLost = selected != null

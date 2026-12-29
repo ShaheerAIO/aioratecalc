@@ -38,7 +38,9 @@ export async function getLeadApplicationByToken(token: string): Promise<LeadToke
   if (!row || row.customerLinkPurpose !== "lead_upload") {
     return { ok: false, reason: "invalid" };
   }
-  if (row.customerLinkExpiresAt && row.customerLinkExpiresAt.getTime() < Date.now()) {
+  // An accepted application's link never expires: it is how the merchant signs
+  // in from then on (/lead/[token]/continue, 2026-12-29).
+  if (!row.quoteAcceptedAt && row.customerLinkExpiresAt && row.customerLinkExpiresAt.getTime() < Date.now()) {
     return { ok: false, reason: "expired" };
   }
   return { ok: true, row };

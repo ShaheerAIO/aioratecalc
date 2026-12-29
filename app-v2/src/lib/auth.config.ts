@@ -44,8 +44,8 @@ export const authConfig: NextAuthConfig = {
         // "customer" specifically — no admin-impersonation support exists
         // there, so don't let admin through here either (it would 500).
         if (role === "customer") return true;
-        // Customers have no password login — send them to /customer/login
-        // (email magic-link) instead of the rep/admin /login page.
+        // Customers sign in from their emailed link only — /customer/login
+        // tells them so, rather than showing the rep/admin /login page.
         return NextResponse.redirect(new URL("/customer/login", request.nextUrl));
       }
       return true;

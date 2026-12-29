@@ -57,41 +57,90 @@ out of it and the `tid` claim is checked against it. `common`/`organizations` ar
 unconfigured (they mean "any Microsoft account"), which makes the `tid` check a no-op rather than a
 false guarantee — so **pin the issuer to the real tenant id**.
 
-**Passwords.** Reps have no password path at all. `credentials` now requires a `scope`
-(`"customer"` | `"breakglass"`) and refuses a role that doesn't match it — the two surfaces post the
-same email+password shape, so without it a customer password would open a staff session. `scope`
-missing → refused, so no stale bare-credentials caller can slip through. The admin breakglass
-(`/login/breakglass`, unlisted) is the only staff password and exists solely so a broken or
-unreachable Entra tenant can't lock everyone out of `/admin`.
+**Passwords.** The admin breakglass (`/login/breakglass`, unlisted) is the only password in the app. It
+exists solely so a broken or unreachable Entra tenant can't lock everyone out of `/admin`. Reps have
+no password path, and since 2026-12-29 neither do customers (next section). `authorize()`'s password
+branch accepts only `scope: "breakglass"` on an `admin` row; any other scope, or none, is refused.
 
-**The password lookup is case-insensitive (2026-10-29).** The product owner reported "I set the password.
-The login doesn't work when trying to sign back in." The cause was a mismatch between how the email
-is written and how it was read. `createAccountFromLeadAction` stores it `trim().toLowerCase()`. The
-magic-link branch of `authorize()` stores the token's address exactly as the rep typed it.
-`authorize()`'s password branch then matched the raw typed value with a case-sensitive `=`, so a
-capital letter, or an autofill from a browser profile that capitalises, could never find the row.
-`authorize()` now matches `lower(users.email)` against the trimmed, lowercased input. That covers
-both kinds of row, and it applies to breakglass too.
+## Customer sign-in: the lead link (2026-12-29)
 
-The other customer lookups by email had the same mismatch and now use the same predicate:
+Product owner: "We need to get rid of the username and password for the customer, it's useless, they
+can use their link every time." The set-password page, the lead-link account form, the password form
+on `/customer/login` and the "Change password" links are gone. So is every "send me a new link" form:
+"the customer will always just go back to their email to fetch the old link they had so there should be
+no customer facing link recovery". `users.password_hash` was not dropped
+or cleared, so older customer rows still carry a hash. It opens nothing.
+
+**`GET /lead/[token]/continue` signs the merchant in from their lead link, every time.** The checklist
+rows and the accepted quote page point at it. The rules are the pure `decideLeadSignIn`
+(`lib/leadAccount.ts`); the route does the DB work, mints a one-minute `customer_login_tokens` row and
+calls the ordinary `signIn("credentials", { magicToken })`.
+
+| The application | What happens |
+|---|---|
+| Quote not accepted, or the link is invalid/expired | Back to `/lead/[token]` |
+| Linked customer account with no other applications | Signed in |
+| Linked account that has other applications | One-time link emailed to the account |
+| No linked account, nobody has the owner email | Account created and linked, signed in |
+| No linked account, a customer already has the owner email | One-time link emailed to that account |
+| The account is staff or disabled | Refused |
+| No linked account and no owner email | Refused, "ask your rep to add one" |
+
+Limits, and why:
+- **One link opens one application.** A forwarded link for one location must not open every location
+  the owner has, so a multi-application account always goes through its inbox.
+- **An email match is not proof.** The owner email can be edited by whoever holds the public link, so an
+  existing account on that address is only ever emailed.
+- **A create never signs in directly.** The route creates and links the account, then decides again from
+  the database. A lost race (address or application taken meanwhile) falls into one of the rows above.
+- **The emailed link never reaches the page**, even when the send fails (`devUrl` is dropped), and the
+  address is shown masked.
+- **Never link to it with a prefetching `next/link`.** The GET signs in, creates accounts and sends
+  email. `OnboardingModule.noPrefetch` makes `ModuleChecklist` render a plain `<a>`.
+- **An accepted application's lead link never expires** (`getLeadApplicationByToken`, and
+  `resolveLeadLinkIssue` so a re-issue keeps the token). Unaccepted links still expire.
+  `/api/lead/[token]/accept` has its own lookup and still enforces the expiry.
+- Before acceptance the lead link signs nobody in, so the lead checklist locks any row that needs a
+  session (`withSignInOverride` with a null `signInHref`). In practice that is Foodbuy, which is open to
+  an already signed-in merchant once they've signed but not paid.
+- Deleting a customer login at `/admin/users` does not stop their lead link from making a new one.
+  Disable the account to lock someone out.
+
+The only other way in is a one-time link: from acceptance, from a rep, or from `/continue` in the emailed
+cases above. That last one is a security step, not recovery. They all open `/api/customer/verify`:
+- **Live token** (30 minutes, one use): signs in and goes straight to the destination.
+- **Used, expired or refused token**: never signs in. If its application is accepted and has a lead link,
+  it goes to `/lead/[token]`, where the `/continue` rules above apply, so an old email never dead-ends.
+- **Anything else** (unknown token, no application, not accepted, no lead link): `/customer/login`.
+
+`/customer/login` is a static page with no inputs. It tells the merchant to open their email from AIO or
+contact their rep, and every signed-out `/customer` request lands there.
+
+Cover is `leadAccount.test.ts` and `leadContinueRoute.test.ts`.
+
+## Email lookups are case-insensitive (2026-10-29)
+
+The product owner reported "I set the password. The login doesn't work when trying to sign back in."
+The email was stored one way and read another: the lead link stores it `trim().toLowerCase()`, and the
+magic-link branch of `authorize()` stores the token's address exactly as the rep typed it. Lookups
+used a case-sensitive `=`, so a capital letter could never find the row. These all match
+`lower(users.email)` against the trimmed, lowercased input:
+- `authorize()`'s breakglass branch.
 - `authorize()`'s magic-link branch. A rep-cased token missed the existing account and created a
   second one.
-- `requestCustomerLoginAction` ("email me a link"). It sent nothing for a differently-cased address.
-  It now also stores the token, and sends the mail, under the row's own email.
-- `/api/customer/verify`'s set-password check. It sent merchants who already have a password through
-  set-password again.
-- `createAccountFromLeadAction`'s "already exists" check. It created a lowercased duplicate beside a
-  magic-link account.
+- `/lead/[token]/continue`'s check for an existing account.
 
 Regression cover is `customerEmailCase.test.ts`. It runs the real code: the provider through
-`@auth/core`'s `Auth()`, plus the two actions and the verify route. It evaluates the compiled SQL with
-Postgres's case-sensitive `=`.
+`@auth/core`'s `Auth()`, plus the verify route. It evaluates the compiled SQL with Postgres's
+case-sensitive `=` (`fakeAuthDb.ts`).
 
 Still open:
 - `users.email`'s unique index is case-sensitive, so `Ana@x.com` and `ana@x.com` can both exist. The
   lookups take whichever row comes first.
 - Entra's email fallback in `resolveEntraStaffUser` is still an exact match. It is safe while
   `createUserAction` lowercases every staff row.
+
+## The Entra app registration and the sign-in popup
 
 **The app registration exists.** `EasyOB Staff Sign-In`, created 2026-09-17 in the AIO tenant
 `e951f5b3-da6a-4b3d-9f40-993a88995573`, single-tenant (`signInAudience: AzureADMyOrg`). It carries
@@ -152,10 +201,9 @@ the fallback when JS hasn't hydrated, the CSRF fetch fails, or the popup is bloc
   authorizes. And **nothing is auto-provisioned** — an AIO tenant member with no `users` row is
   refused. Both are deliberate (2026-09-15): rep access reads pillowed margins and can open the
   one-way HubSpot publish door, so it's granted at `/admin/users`, never inherited from employment.
-- **`credentials` requires a `scope` (`"customer"` | `"breakglass"`).** Customer password login and
-  the admin breakglass post the identical email+password shape, so the scope is the only thing keeping
-  them apart — without it a customer password opens a staff session. A call with no scope is refused,
-  which is what stops a stale bare-credentials caller. Reps have no password path at all.
+- **`credentials` takes a customer `magicToken`, or a password with `scope: "breakglass"`.** The password
+  branch admits `admin` rows only. Customer passwords were removed on 2026-12-29 and old hashes are
+  still in the table, so accepting any other scope or role would bring them back to life.
 - **Don't delete the `preferred_username`/`upn` fallback in `readEntraIdentity`.** Entra emits the
   `email` claim only when the user has a `mail` attribute or the app requests it as an optional claim;
   without the fallback an AIO tenant whose users lack `mail` would match nobody.

@@ -32,8 +32,8 @@ import { shouldAdvance } from "@/lib/stages";
 import type { MerchantApplication } from "@/types/merchant";
 
 // Matches the TTL the old accept route used. Short on purpose — it is a
-// bearer credential — and a stale one is not a dead end: /customer/login
-// offers "email me a link", and an expired token redirects there saying so.
+// bearer credential — and a stale one is not a dead end: the merchant's lead
+// link signs them in (/lead/[token]/continue).
 const TOKEN_TTL_MINUTES = 30;
 
 /**
@@ -180,15 +180,16 @@ export async function recordAcceptance(
 }
 
 /**
- * Emails the merchant the link that creates their EasyOB account.
+ * Emails the merchant a link into their EasyOB account, creating it on click.
+ * Their lead link does the same thing (/lead/[token]/continue).
  *
  * Under the old flow the customer typed their address into the accept form, so
  * there was always one to send to. Now nobody types anything — the merchant is
  * off on HubSpot's hosted page — so the address is `ownerContact.email`, which
  * `createProspectAction` populates on every prospect row from what the rep
  * entered. A row without one is not an error worth failing acceptance over:
- * the merchant has paid, the rep can see the account, and the merchant can
- * still get in through /customer/login's "email me a link".
+ * the merchant has paid, and the rep can see the account and add an email,
+ * after which the merchant's lead link lets them in.
  */
 async function sendAccountLink(app: MerchantApplication): Promise<void> {
   const email = app.ownerContact?.email?.trim();

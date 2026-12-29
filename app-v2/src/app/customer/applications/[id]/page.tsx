@@ -35,12 +35,9 @@ export default async function CustomerApplicationPage({ params }: { params: Prom
   return (
     <div className={styles.shell}>
       <div className={styles.container}>
-        <div className={styles.headerRow}>
-          <h1 className={styles.title}>
-            {app.business?.dba || app.business?.legalName || "Your Application"}
-          </h1>
-          <Link href="/customer/set-password" className={styles.accountLink}>Change password</Link>
-        </div>
+        <h1 className={styles.title}>
+          {app.business?.dba || app.business?.legalName || "Your Application"}
+        </h1>
         <p className={styles.subtitle}>
           Here&apos;s what&apos;s left to finish setting up your account.
         </p>

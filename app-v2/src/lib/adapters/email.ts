@@ -13,11 +13,11 @@
 // directly lets the calling code surface it in the UI until a transport is
 // configured.
 //
-// ⚠️ sendMagicLinkEmail is LOAD-BEARING. It is what creates a merchant's
-// account after they sign and pay their quote (lib/billing/acceptance.ts), and
-// nothing else will send it — there is no second attempt, because acceptance is
-// recorded once. That is why a Graph failure falls through to Resend below
-// rather than simply giving up.
+// ⚠️ sendMagicLinkEmail is LOAD-BEARING. Acceptance (lib/billing/acceptance.ts)
+// sends it once, with no second attempt, and for a merchant whose lead link may
+// not sign them in directly (/lead/[token]/continue) it is the only way in.
+// That is why a Graph failure falls through to Resend below rather than simply
+// giving up.
 
 export interface SendMagicLinkResult {
   sent: boolean;
@@ -379,14 +379,14 @@ export async function sendMagicLinkEmail(to: string, url: string): Promise<SendM
     to,
     subject,
     render({
-      preheader: "Your secure link is inside — it expires in 30 minutes.",
+      preheader: "Your secure link is inside. It signs you in once, within 30 minutes.",
       heading: "Continue your application",
       body: [
         "Here's your secure link back into your AIO Payments application. It signs you straight in — no password to remember.",
       ],
       cta: "Continue your application",
       url,
-      footnote: "This link expires in 30 minutes and can only be used by you. If it runs out, request a new one from the sign-in page.",
+      footnote: "This link signs you in once, within 30 minutes. After that, the same link takes you back to your AIO page, where you can continue. If it doesn't, contact your AIO representative.",
     }),
     url
   );
