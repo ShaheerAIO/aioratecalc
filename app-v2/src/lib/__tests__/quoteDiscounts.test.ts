@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { PACKAGES } from "@/lib/quotePackages";
 import {
   COMPED_SERVICE_PRODUCT_IDS,
@@ -9,6 +11,12 @@ import {
   WEBSITE_PRODUCT_ID,
   WIFI_PRODUCT_ID,
   DEFAULT_QUOTE_LIMITS,
+  DEFAULT_DISCOUNT_CAPS,
+  DEFAULT_UNIT_CAPS,
+  NEVER_DISCOUNTED_PRODUCT_IDS,
+  PLATFORM_PRODUCTS,
+  defaultHiddenProducts,
+  nonDiscountableOf,
   adjustmentBlockers,
   applyPackageComp,
   adjustmentsFromQuoteLines,
@@ -269,7 +277,7 @@ describe("admin-set discountability", () => {
   });
 
   it("refuses a discount on any product an admin adds to the list", () => {
-    const [msg] = adjustmentBlockers([line({ discountPercent: 10 })], 100, undefined, {}, null, undefined, [line().hubspotProductId]);
+    const [msg] = adjustmentBlockers([line({ discountPercent: 10 })], 100, undefined, {}, undefined, [line().hubspotProductId]);
     expect(msg).toContain("can't be discounted");
   });
 
@@ -277,14 +285,111 @@ describe("admin-set discountability", () => {
     const install = line({ hubspotProductId: INSTALL_ID, name: "Onsite Installation", discountPercent: 50 });
     expect(adjustmentBlockers([install], 20)).toEqual([]);
     const overrides: QuoteOverride[] = [];
-    expect(adjustmentBlockers([install], 20, undefined, { [INSTALL_ID]: 30 }, null, overrides)).toEqual([]);
+    expect(adjustmentBlockers([install], 20, undefined, { [INSTALL_ID]: 30 }, overrides)).toEqual([]);
     expect(overrides).toEqual([expect.objectContaining({ kind: "discount", productId: INSTALL_ID, value: 50, limit: 30 })]);
   });
 
   it("needs no approval on a product capped at 100%", () => {
     const overrides: QuoteOverride[] = [];
-    adjustmentBlockers([line({ discountPercent: 90 })], 20, undefined, { [line().hubspotProductId]: 100 }, null, overrides);
+    adjustmentBlockers([line({ discountPercent: 90 })], 20, undefined, { [line().hubspotProductId]: 100 }, overrides);
     expect(overrides).toEqual([]);
+  });
+});
+
+// 2026-12-22: no product is special-cased in code any more. The plan line and
+// install/training follow the saved settings; the code defaults reproduce the
+// rules they used to hardcode.
+describe("quote rules are settings-only", () => {
+  const planPicks = () => [toQuoteLine(CATALOG.find(c => c.hubspotProductId === POS_ID)!, 1)];
+  const planDiscount = { [PLATFORM_ID]: { discountPercent: 20 } };
+  const planLine = (built: ReturnType<typeof buildQuote>) => built.quoteLines.find(l => l.hubspotProductId === PLATFORM_ID)!;
+
+  it("refuses a plan-line discount while the plan is on the can't-discount list (the default)", () => {
+    const built = buildQuote("all_in_one", planPicks(), [], CATALOG, planDiscount, 100);
+    expect(built.blockers.some(b => b.includes('"All-in-One Platform" can\'t be discounted'))).toBe(true);
+    const listed = buildQuote(
+      "all_in_one", planPicks(), [], CATALOG, planDiscount, 100,
+      { ...DEFAULT_QUOTE_LIMITS, nonDiscountable: [PLATFORM_ID] }
+    );
+    expect(listed.blockers.some(b => b.includes("can't be discounted"))).toBe(true);
+  });
+
+  it("lets a rep discount the plan line once an admin takes it off the list", () => {
+    const built = buildQuote(
+      "all_in_one", planPicks(), [], CATALOG, planDiscount, 100,
+      { ...DEFAULT_QUOTE_LIMITS, nonDiscountable: [MEGA_LOANER_PRODUCT_ID] }
+    );
+    expect(built.blockers).toEqual([]);
+    expect(planLine(built).discountPercent).toBe(20);
+  });
+
+  it("holds a discountable plan line to its cap, as an approvable override", () => {
+    const built = buildQuote(
+      "all_in_one", planPicks(), [], CATALOG, { [PLATFORM_ID]: { discountPercent: 40 } }, 50,
+      { ...DEFAULT_QUOTE_LIMITS, nonDiscountable: [], discountCaps: { [PLATFORM_ID]: 25 } }
+    );
+    expect(built.blockers).toEqual([]);
+    expect(built.overrides).toEqual([expect.objectContaining({ kind: "discount", productId: PLATFORM_ID, value: 40, limit: 25 })]);
+  });
+
+  it("caps install and training by the global when discount caps don't list them", () => {
+    for (const id of [INSTALL_ID, TRAINING_ID]) {
+      const l = line({ hubspotProductId: id, name: "Service", discountPercent: 60 });
+      const overrides: QuoteOverride[] = [];
+      expect(adjustmentBlockers([l], 50, undefined, {}, overrides)).toEqual([]);
+      expect(overrides).toEqual([expect.objectContaining({ kind: "discount", productId: id, value: 60, limit: 50 })]);
+    }
+  });
+
+  it("leaves install and training uncapped at 100, with no approval", () => {
+    for (const id of [INSTALL_ID, TRAINING_ID]) {
+      const l = line({ hubspotProductId: id, name: "Service", discountPercent: 90 });
+      const overrides: QuoteOverride[] = [];
+      expect(adjustmentBlockers([l], 20, undefined, { [id]: 100 }, overrides)).toEqual([]);
+      expect(overrides).toEqual([]);
+    }
+  });
+
+  it("DEFAULT_QUOTE_LIMITS reproduces the rules that used to be hardcoded", () => {
+    const limits = DEFAULT_QUOTE_LIMITS;
+    expect(limits.discountCaps).toEqual(DEFAULT_DISCOUNT_CAPS);
+    expect(DEFAULT_DISCOUNT_CAPS).toEqual({ [INSTALL_ID]: 100, [TRAINING_ID]: 100 });
+    expect([...nonDiscountableOf(limits)].sort()).toEqual(
+      [MEGA_LOANER_PRODUCT_ID, ...Object.values(PLATFORM_PRODUCTS).map(p => p.hubspotProductId)].sort()
+    );
+    expect(NEVER_DISCOUNTED_PRODUCT_IDS).toEqual(nonDiscountableOf(limits));
+
+    const run = (l: QuoteLine) => {
+      const overrides: QuoteOverride[] = [];
+      const blockers = adjustmentBlockers([l], 50, limits.maxBillingDelayDays, limits.discountCaps, overrides, nonDiscountableOf(limits));
+      return { blockers, overrides };
+    };
+    // Every current plan line: refused outright.
+    for (const plan of Object.values(PLATFORM_PRODUCTS)) {
+      const r = run(line({ hubspotProductId: plan.hubspotProductId, name: plan.name, discountPercent: 10 }));
+      expect(r.blockers).toHaveLength(1);
+    }
+    // A retired platform line is on no list, as before (a legacy row still saves).
+    expect(run(line({ hubspotProductId: "217526517443", name: "AIO Platform (1 to 5 Order Points)", discountPercent: 10 })).blockers).toEqual([]);
+    // Install and training: any figure, no approval.
+    for (const id of [INSTALL_ID, TRAINING_ID]) {
+      expect(run(line({ hubspotProductId: id, name: "Service", discountPercent: 95 }))).toEqual({ blockers: [], overrides: [] });
+    }
+    // The Loaner: refused.
+    expect(run(line({ hubspotProductId: MEGA_LOANER_PRODUCT_ID, name: "Mega Kiosk Loaner", discountPercent: 5 })).blockers).toHaveLength(1);
+    // Anything else: the global cap, approvable over it.
+    expect(run(line({ discountPercent: 60 })).overrides).toHaveLength(1);
+  });
+
+  it("migration 0041 seeds exactly the defaults in code", () => {
+    const sql = readFileSync(join(process.cwd(), "src/lib/db/migrations/0041_seed_quote_rules.sql"), "utf8");
+    expect(sql).toContain(`'${JSON.stringify(DEFAULT_UNIT_CAPS)}'::jsonb`);
+    expect(sql).toContain(`'${JSON.stringify(DEFAULT_DISCOUNT_CAPS)}'::jsonb`);
+    expect(sql).toContain(`'${JSON.stringify(NEVER_DISCOUNTED_PRODUCT_IDS)}'::jsonb`);
+    expect(sql).toContain(`'${JSON.stringify(defaultHiddenProducts(false))}'::jsonb`);
+    expect(sql).toContain(`'${JSON.stringify(defaultHiddenProducts(true))}'::jsonb`);
+    const platformIds = Object.values(PLATFORM_PRODUCTS).map(p => p.hubspotProductId);
+    expect(sql).toContain(`'${JSON.stringify(platformIds)}'::jsonb`);
   });
 });
 

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { PACKAGES } from "@/lib/quotePackages";
 import {
   AMS1_PRODUCT,
@@ -8,12 +8,14 @@ import {
   MARKETING_PRODUCTS,
   MARKETING_INCLUDED_HARDWARE,
   DEFAULT_UNIT_CAPS,
-  PLANS_INCLUDING_WEBSITE,
+  DEFAULT_INCLUDED_PRODUCTS,
+  includedProductsOf,
+  isNeverIncludedProduct,
   applyPlanIncludedHardware,
-  applyPlanIncludedWebsite,
+  applyPlanIncludedProducts,
   maxQtyFor,
   minimumTerminalsFor,
-  planIncludesWebsite,
+  planIncludesProduct,
   PROCESSING_DISCLOSURE_PRODUCT,
   ORDER_POINT_RULES,
   SCREEN_PRODUCT_IDS,
@@ -1394,25 +1396,41 @@ describe("derived terminals, licenses, and the lines a processing quote no longe
   });
 });
 
-describe("the Website All-in-One includes", () => {
-  const website = () => line("Website", 1);
-  const websiteLine = (lines: QuoteLine[]) => lines.find(l => l.name === "Website")!;
+describe("products a plan includes free (an admin setting since 2026-12-29)", () => {
+  const website = (qty = 1) => line("Website", qty);
+  const websiteLines = (lines: QuoteLine[]) => lines.filter(l => l.name === "Website");
+  const websiteLine = (lines: QuoteLine[]) => websiteLines(lines)[0];
+  const mpoPicks = (qty = 1) => [line("Online Ordering", 1), website(qty)];
+  const limitsWith = (includedProducts: Record<string, QuoteType[]> | null) => ({ ...DEFAULT_QUOTE_LIMITS, includedProducts });
+  const build = (
+    quoteType: QuoteType, picks: QuoteLine[], limits = DEFAULT_QUOTE_LIMITS, adjustments: QuoteAdjustments = {}
+  ) => buildQuote(quoteType, picks, [], CATALOG, adjustments, 50, limits);
+  const MPO_SETTING = { [WEBSITE_PRODUCT_ID]: ["all_in_one", "marketing_partial"] as QuoteType[] };
 
-  // This has moved five times: added to All-in-One 2026-10-07, removed by the
-  // 2026-10-09 notes, put back the same day, taken off on 2026-10-27 by the
-  // scenario sheet and put back the same day (Elizabeth Phillips: "All in one
-  // does include website for free"). The list is what makes each of those one
-  // word, so it is asserted directly.
-  it("is included on All-in-One only", () => {
-    expect(PLANS_INCLUDING_WEBSITE).toEqual(["all_in_one"]);
-    expect(planIncludesWebsite("all_in_one")).toBe(true);
+  // This moved five times as a hardcoded list (added to All-in-One 2026-10-07,
+  // removed 2026-10-09 and put back the same day, taken off 2026-10-27 and put
+  // back the same day). It is now only the default.
+  it("defaults to the Website on All-in-One only", () => {
+    expect(DEFAULT_INCLUDED_PRODUCTS).toEqual({ [WEBSITE_PRODUCT_ID]: ["all_in_one"] });
+    expect(DEFAULT_QUOTE_LIMITS.includedProducts).toBe(DEFAULT_INCLUDED_PRODUCTS);
+    expect(includedProductsOf({ includedProducts: null })).toBe(DEFAULT_INCLUDED_PRODUCTS);
+    expect(includedProductsOf({})).toBe(DEFAULT_INCLUDED_PRODUCTS);
+    expect(planIncludesProduct({ includedProducts: null }, "all_in_one", WEBSITE_PRODUCT_ID)).toBe(true);
     for (const t of ["order_pay_only", "marketing_only", "marketing_partial"] as const) {
-      expect(planIncludesWebsite(t)).toBe(false);
+      expect(planIncludesProduct({ includedProducts: null }, t, WEBSITE_PRODUCT_ID)).toBe(false);
     }
   });
 
-  it("is held at $0 as part of the plan on All-in-One", () => {
-    const built = buildQuote("all_in_one", [line("POS Unit", 1), website()], [], CATALOG);
+  it("a saved setting replaces the default, and an empty one includes nothing", () => {
+    expect(includedProductsOf({ includedProducts: MPO_SETTING })).toBe(MPO_SETTING);
+    expect(planIncludesProduct({ includedProducts: MPO_SETTING }, "marketing_partial", WEBSITE_PRODUCT_ID)).toBe(true);
+    expect(planIncludesProduct({ includedProducts: {} }, "all_in_one", WEBSITE_PRODUCT_ID)).toBe(false);
+    const built = build("all_in_one", [line("POS Unit", 1), website()], limitsWith({}));
+    expect(websiteLine(built.quoteLines).coveredByPackage).toBeUndefined();
+  });
+
+  it("holds the Website at $0 as part of the plan on All-in-One with nothing saved", () => {
+    const built = build("all_in_one", [line("POS Unit", 1), website()], limitsWith(null));
     expect(websiteLine(built.quoteLines)).toMatchObject({
       discountPercent: 100,
       coveredByPackage: PLATFORM_PRODUCTS.all_in_one.name,
@@ -1421,33 +1439,143 @@ describe("the Website All-in-One includes", () => {
   });
 
   it("stays at $0 even when the rep edits the row", () => {
-    const id = find("Website").hubspotProductId;
-    const built = buildQuote("all_in_one", [line("POS Unit", 1), website()], [], CATALOG, { [id]: { discountPercent: 10 } });
+    const built = build("all_in_one", [line("POS Unit", 1), website()], DEFAULT_QUOTE_LIMITS, {
+      [WEBSITE_PRODUCT_ID]: { discountPercent: 10 },
+    });
     expect(websiteLine(built.quoteLines).discountPercent).toBe(100);
   });
 
-  it("is charged on Order & Pay", () => {
-    const built = buildQuote("order_pay_only", [line("POS Unit", 1), website()], [], CATALOG);
+  it("charges the Website on Order & Pay", () => {
+    const built = build("order_pay_only", [line("POS Unit", 1), website()]);
     expect(websiteLine(built.quoteLines).discountPercent).toBeUndefined();
     expect(websiteLine(built.quoteLines).coveredByPackage).toBeUndefined();
   });
 
-  // Elizabeth Phillips, 2026-12-08: reopened All-in-One quotes lost the free
-  // Website's 45-day start, so it billed $0 at checkout and HubSpot refused it.
-  it("keeps its billing start when the quote is reopened", () => {
-    const id = find("Website").hubspotProductId;
-    const start = { mode: "days" as const, days: 45 };
-    const built = buildQuote("all_in_one", [line("POS Unit", 1), website()], [], CATALOG, { [id]: { billingStart: start } });
-    const reopened = adjustmentsFromQuoteLines(built.quoteLines);
-    expect(reopened[id]).toEqual({ billingStart: start });
-    const rebuilt = buildQuote("all_in_one", [line("POS Unit", 1), website()], [], CATALOG, reopened);
-    expect(websiteLine(rebuilt.quoteLines).billingStart).toEqual(start);
-    expect(websiteLine(rebuilt.quoteLines).discountPercent).toBe(100);
+  // Management, 2026-12-29: "add website to MPO for free as part of the bundle".
+  it("makes the Website free on MPO when the setting lists it there", () => {
+    const built = build("marketing_partial", mpoPicks(), limitsWith(MPO_SETTING));
+    expect(built.blockers).toEqual([]);
+    expect(websiteLine(built.quoteLines)).toMatchObject({
+      qty: 1, discountPercent: 100, coveredByPackage: PLATFORM_PRODUCTS.marketing_partial.name,
+    });
+    expect(lineNetAmount(websiteLine(built.quoteLines))).toBe(0);
+    expect(built.totals.recurring).toEqual([{ frequency: "monthly", amount: 299 }]);
   });
 
-  it("applies the comp through the helper, which is the only thing the list drives", () => {
-    expect(applyPlanIncludedWebsite("all_in_one", [website()])[0].coveredByPackage).toBe(PLATFORM_PRODUCTS.all_in_one.name);
-    expect(applyPlanIncludedWebsite("order_pay_only", [website()])[0].coveredByPackage).toBeUndefined();
+  it("charges the Website on MPO at list when the setting doesn't list it there", () => {
+    for (const limits of [DEFAULT_QUOTE_LIMITS, limitsWith(null)]) {
+      const built = build("marketing_partial", mpoPicks(), limits);
+      expect(websiteLine(built.quoteLines).coveredByPackage).toBeUndefined();
+      expect(lineNetAmount(websiteLine(built.quoteLines))).toBe(50);
+      expect(built.totals.recurring).toEqual([{ frequency: "monthly", amount: 349 }]);
+    }
+  });
+
+  it("covers ONE unit: a line of several splits into one covered unit and the rest at list", () => {
+    const built = build("marketing_partial", mpoPicks(2), limitsWith(MPO_SETTING), {
+      [WEBSITE_PRODUCT_ID]: { discountPercent: 10 },
+    });
+    const lines = websiteLines(built.quoteLines);
+    expect(lines.map(l => [l.qty, l.discountPercent, l.coveredByPackage])).toEqual([
+      [1, 100, PLATFORM_PRODUCTS.marketing_partial.name],
+      [1, 10, undefined],
+    ]);
+    // Over the Website's unit cap of 1 — an override, not a blocker.
+    expect(built.overrides.map(o => o.kind)).toContain("unit_cap");
+
+    // Reopens as the rep's quantity and the rep's discount on the charged
+    // unit, and rebuilds to the same lines.
+    const picks = picksFromQuoteLines(built.quoteLines, "marketing_partial");
+    expect(picks.find(p => p.hubspotProductId === WEBSITE_PRODUCT_ID)?.qty).toBe(2);
+    const reopened = adjustmentsFromQuoteLines(built.quoteLines);
+    expect(reopened[WEBSITE_PRODUCT_ID]).toEqual({ discountPercent: 10 });
+    const rebuilt = build("marketing_partial", mpoPicks(2), limitsWith(MPO_SETTING), reopened);
+    expect(websiteLines(rebuilt.quoteLines)).toEqual(lines);
+  });
+
+  // Elizabeth Phillips, 2026-12-08: reopened All-in-One quotes lost the free
+  // Website's 45-day start, so it billed $0 at checkout and HubSpot refused it.
+  it("keeps a covered line's billing start when the quote is reopened, on any plan", () => {
+    const start = { mode: "days" as const, days: 45 };
+    for (const [plan, picks] of [
+      ["all_in_one", [line("POS Unit", 1), website()]],
+      ["marketing_partial", mpoPicks()],
+    ] as const) {
+      const limits = limitsWith(MPO_SETTING);
+      const built = build(plan, [...picks], limits, { [WEBSITE_PRODUCT_ID]: { billingStart: start } });
+      const reopened = adjustmentsFromQuoteLines(built.quoteLines);
+      expect(reopened[WEBSITE_PRODUCT_ID]).toEqual({ billingStart: start });
+      const rebuilt = build(plan, [...picks], limits, reopened);
+      expect(websiteLine(rebuilt.quoteLines).billingStart).toEqual(start);
+      expect(websiteLine(rebuilt.quoteLines).discountPercent).toBe(100);
+    }
+  });
+
+  it("ignores a derived line or payroll in the setting", () => {
+    const aioPlan = PLATFORM_PRODUCTS.all_in_one.hubspotProductId;
+    const install = INCLUDED_SERVICE_PRODUCTS[0].hubspotProductId;
+    for (const id of [aioPlan, install, PROCESSING_DISCLOSURE_PRODUCT.hubspotProductId, PAYROLL_PRODUCT_ID]) {
+      expect(isNeverIncludedProduct(id)).toBe(true);
+      expect(planIncludesProduct({ includedProducts: { [id]: ["all_in_one"] } }, "all_in_one", id)).toBe(false);
+    }
+    expect(isNeverIncludedProduct(WEBSITE_PRODUCT_ID)).toBe(false);
+
+    const built = build("all_in_one", [line("POS Unit", 1)], limitsWith({ [aioPlan]: ["all_in_one"], [install]: ["all_in_one"] }));
+    const plan = built.quoteLines.find(l => l.hubspotProductId === aioPlan)!;
+    expect(plan.coveredByPackage).toBeUndefined();
+    expect(lineNetAmount(plan)).toBe(399);
+    expect(built.quoteLines.find(l => l.hubspotProductId === install)?.coveredByPackage).toBeUndefined();
+  });
+
+  it("applies through the helper, plan by plan", () => {
+    const aio = applyPlanIncludedProducts("all_in_one", [website()], DEFAULT_INCLUDED_PRODUCTS);
+    expect(aio[0].coveredByPackage).toBe(PLATFORM_PRODUCTS.all_in_one.name);
+    expect(applyPlanIncludedProducts("order_pay_only", [website()], DEFAULT_INCLUDED_PRODUCTS)[0].coveredByPackage).toBeUndefined();
+    // A bad saved value (not a list) includes nothing rather than throwing.
+    expect(applyPlanIncludedProducts("all_in_one", [website()], { [WEBSITE_PRODUCT_ID]: "all_in_one" as never })[0].coveredByPackage)
+      .toBeUndefined();
+  });
+
+  // The kit runs first and keeps its hardware; an inclusion only covers a unit
+  // when nothing on the quote already gives one of that product away.
+  describe("beside the hardware kit", () => {
+    beforeAll(() => { for (const pkg of PACKAGES) pkg.active = true; });
+    afterAll(() => { for (const pkg of PACKAGES) pkg.active = false; });
+    const drawer = find("Cash Drawer").hubspotProductId;
+    const pos = find("POS Unit").hubspotProductId;
+    const coverage = (lines: QuoteLine[], id: string) =>
+      lines.filter(l => l.hubspotProductId === id).map(l => [l.qty, l.coveredByPackage ?? null]);
+
+    it("doesn't add a second free unit of what the kit already covers", () => {
+      const built = build("all_in_one", [line("POS Unit", 1), line("Cash Drawer", 2)], limitsWith({ [drawer]: ["all_in_one"] }));
+      expect(coverage(built.quoteLines, drawer)).toEqual([[1, "QSR Kit"], [1, null]]);
+    });
+
+    it("covers one unit of a product the kit doesn't hold", () => {
+      const built = build(
+        "all_in_one", [line("POS Unit", 1), line("Clock in Tablet", 2)],
+        limitsWith({ [find("Clock in Tablet").hubspotProductId]: ["all_in_one"] })
+      );
+      expect(coverage(built.quoteLines, find("Clock in Tablet").hubspotProductId))
+        .toEqual([[1, PLATFORM_PRODUCTS.all_in_one.name], [1, null]]);
+      expect(built.packages.applied.map(a => a.name)).toEqual(["QSR Kit"]);
+    });
+
+    it("leaves the kit in place when the included product is its ordering device", () => {
+      const built = build("all_in_one", [line("POS Unit", 2)], limitsWith({ [pos]: ["all_in_one"] }));
+      expect(built.packages.applied.map(a => a.name)).toEqual(["QSR Kit"]);
+      expect(coverage(built.quoteLines, pos)).toEqual([[1, "QSR Kit"], [1, null]]);
+    });
+
+    it("a kiosk the plan includes is never the first-kiosk marker: that goes on a unit the rep is charged for", () => {
+      const kiosk = line("Kiosk 27\" + Payment Terminal (AMS1) and Mount", 2);
+      const built = build("all_in_one", [kiosk], limitsWith({ [kiosk.hubspotProductId]: ["all_in_one"] }));
+      const lines = built.quoteLines.filter(l => l.hubspotProductId === kiosk.hubspotProductId);
+      expect(lines.map(l => [l.qty, l.coveredByPackage ?? null, l.firstKiosk ?? false])).toEqual([
+        [1, PLATFORM_PRODUCTS.all_in_one.name, false],
+        [1, null, true],
+      ]);
+    });
   });
 });
 
@@ -1768,6 +1896,8 @@ describe("the first Mega Kiosk at $1,500", () => {
   });
 });
 
+// A default since 2026-12-22: the 100 comes from DEFAULT_DISCOUNT_CAPS (and the
+// saved row, seeded by migration 0041), not from a rule in code.
 describe("no discount cap on install and training (2026-12-03)", () => {
   const svc = INCLUDED_SERVICE_PRODUCTS.map(s => s.hubspotProductId);
   for (const id of svc) {
@@ -1776,6 +1906,14 @@ describe("no discount cap on install and training (2026-12-03)", () => {
       expect(q.blockers).toEqual([]);
       expect(q.overrides.filter(o => o.productId === id)).toEqual([]);
       expect(q.quoteLines.find(l => l.hubspotProductId === id)?.discountPercent).toBe(100);
+    });
+
+    it(`holds ${id} to the global cap when the saved discount caps don't list it`, () => {
+      const q = buildQuote(
+        "all_in_one", [line("POS Unit", 1)], [], CATALOG, { [id]: { discountPercent: 60 } }, 10,
+        { ...DEFAULT_QUOTE_LIMITS, discountCaps: {} }
+      );
+      expect(q.overrides).toContainEqual(expect.objectContaining({ kind: "discount", productId: id, value: 60, limit: 10 }));
     });
   }
 

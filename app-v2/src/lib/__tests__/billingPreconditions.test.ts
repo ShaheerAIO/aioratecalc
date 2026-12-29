@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { canPublishBillingQuote } from "@/lib/billing/preconditions";
-import { ORDER_POINT_RULES } from "@/lib/quoting";
+import { buildQuote, DEFAULT_QUOTE_LIMITS, nonDiscountableOf, ORDER_POINT_RULES, WEBSITE_PRODUCT_ID } from "@/lib/quoting";
 import { overrideFingerprint } from "@/lib/quoteOverrides";
 import type { CatalogProduct, MerchantApplication, QuoteLine, QuoteOverride, QuoteStatus } from "@/types/merchant";
 
@@ -301,12 +301,12 @@ describe("canPublishBillingQuote", () => {
   // only place a discount is measured against the cap that is in force NOW
   // rather than the one the rep configured under.
   it("allows a discount within the cap", () => {
-    const discounted = [{ ...LINES[0], discountPercent: 50 }, LINES[1]];
+    const discounted = [LINES[0], { ...LINES[1], discountPercent: 50 }];
     expect(codes(check({ quoteLines: discounted }))).toEqual([]);
   });
 
   it("refuses a line discounted past today's cap, even though it saved under an older one", () => {
-    const discounted = [{ ...LINES[0], discountPercent: 90 }, LINES[1]];
+    const discounted = [LINES[0], { ...LINES[1], discountPercent: 90 }];
     // Saved when the cap was 90 …
     expect(codes(check({ quoteLines: discounted }, { maxDiscountPercent: 90 }))).toEqual([]);
     // … and refused now that an admin has lowered it to 50.
@@ -315,10 +315,24 @@ describe("canPublishBillingQuote", () => {
   });
 
   it("re-checks the per-product cap at publish, not just the global one", () => {
-    const discounted = [{ ...LINES[0], discountPercent: 40 }, LINES[1]];
+    const discounted = [LINES[0], { ...LINES[1], discountPercent: 40 }];
     expect(codes(check({ quoteLines: discounted }))).toEqual([]); // global 50 allows it
-    const result = check({ quoteLines: discounted }, { discountCaps: { [LINES[0].hubspotProductId]: 25 } });
+    const result = check({ quoteLines: discounted }, { discountCaps: { [LINES[1].hubspotProductId]: 25 } });
     expect(codes(result)).toContain("discount_over_policy");
+  });
+
+  // 2026-12-22: the plan line is governed by the saved "can't be discounted"
+  // list like any product. It is on that list by default.
+  it("refuses a discounted plan line while it is on the can't-discount list (the default)", () => {
+    const discounted = [{ ...LINES[0], discountPercent: 10 }, LINES[1]];
+    expect(codes(check({ quoteLines: discounted }))).toEqual(["discount_over_policy"]);
+    expect(codes(check({ quoteLines: discounted }, { nonDiscountable: [LINES[0].hubspotProductId] })))
+      .toEqual(["discount_over_policy"]);
+  });
+
+  it("publishes a discounted plan line once an admin takes it off the list", () => {
+    const discounted = [{ ...LINES[0], discountPercent: 10 }, LINES[1]];
+    expect(codes(check({ quoteLines: discounted }, { nonDiscountable: [] }))).toEqual([]);
   });
 
   // Over the cap became an admin-approvable override on 2026-11-02. With no
@@ -540,5 +554,58 @@ describe("canPublishBillingQuote", () => {
     for (const reason of result.reasons) {
       expect(reason.message.length).toBeGreaterThan(20);
     }
+  });
+});
+
+// Plan-included products (2026-12-29): the publish gate never re-derives, it
+// re-checks the SAVED lines — so the line `buildQuote` marks as covered by the
+// plan has to pass it, and the same unit without the marker must not.
+describe("a product the plan includes free (the Website on MPO)", () => {
+  const mpo = (id: string, name: string, price: number, billingFrequency: CatalogProduct["billingFrequency"], productType = ""): CatalogProduct =>
+    ({ hubspotProductId: id, name, price, billingFrequency, productType });
+  const MPO_CATALOG = [
+    mpo("343582047937", "AIO Marketing Partial Ordering", 299, "monthly", "Software"),
+    mpo("343374665412", "Online Ordering", 0, "monthly", "Software"),
+    mpo("343579168455", "Marketing (Partial Ordering)", 0, "monthly"),
+    mpo(WEBSITE_PRODUCT_ID, "Website", 50, "monthly"),
+    mpo("281354281678", "AIO Pre Auth", 0.5, "one_time", "Service"),
+    mpo("260559288040", "AIO Processing Two Tiered Rate", 0, "one_time", "AIO Payment Processing"),
+  ];
+  const picks = MPO_CATALOG.filter(p => ["Online Ordering", "Website"].includes(p.name)).map(p => line(p));
+  const limits = { ...DEFAULT_QUOTE_LIMITS, includedProducts: { [WEBSITE_PRODUCT_ID]: ["marketing_partial" as const] } };
+  const gate = (quoteLines: QuoteLine[]) => {
+    const built = buildQuote("marketing_partial", picks, [], MPO_CATALOG, {}, 50, limits);
+    return canPublishBillingQuote({
+      app: app({ quoteType: "marketing_partial", quoteLines, orderPoints: built.orderPoints }),
+      catalog: MPO_CATALOG,
+      sender: { ok: true, email: "rita@aioapp.com", ownerId: "71234567" },
+      signerEmail: "ana@tortapalace.com",
+      templateId: "854670598854",
+      templateActive: true,
+      maxDiscountPercent: 50,
+      discountCaps: limits.discountCaps,
+      unitCaps: limits.unitCaps,
+      nonDiscountable: nonDiscountableOf(limits),
+    });
+  };
+
+  it("passes the covered Website buildQuote saved, at 100% off", () => {
+    const built = buildQuote("marketing_partial", picks, [], MPO_CATALOG, {}, 50, limits);
+    expect(built.blockers).toEqual([]);
+    expect(built.overrides).toEqual([]);
+    expect(built.quoteLines.find(l => l.hubspotProductId === WEBSITE_PRODUCT_ID))
+      .toMatchObject({ discountPercent: 100, coveredByPackage: "AIO Marketing Partial Ordering" });
+    expect(codes(gate(built.quoteLines))).toEqual([]);
+  });
+
+  it("refuses the same 100% without the plan's marker, as buildQuote would", () => {
+    const built = buildQuote("marketing_partial", picks, [], MPO_CATALOG, {}, 50, limits);
+    const forged = built.quoteLines.map(l => {
+      if (l.hubspotProductId !== WEBSITE_PRODUCT_ID) return l;
+      const copy = { ...l };
+      delete copy.coveredByPackage;
+      return copy;
+    });
+    expect(codes(gate(forged))).toContain("discount_over_policy");
   });
 });

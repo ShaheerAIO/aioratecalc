@@ -94,7 +94,7 @@ const pos = (over: Partial<QuoteLine> = {}): QuoteLine => ({
 describe("adjustmentBlockers with an overrides sink", () => {
   it("sends an over-cap PERCENT discount to the sink, not the blockers", () => {
     const sink: QuoteOverride[] = [];
-    expect(adjustmentBlockers([pos({ discountPercent: 60 })], 50, undefined, {}, null, sink)).toEqual([]);
+    expect(adjustmentBlockers([pos({ discountPercent: 60 })], 50, undefined, {}, sink)).toEqual([]);
     expect(sink).toEqual([{
       kind: "discount", productId: POS_ID, productName: "POS Unit",
       message: "POS Unit: 60% off (cap 50%)", value: 60, limit: 50,
@@ -103,7 +103,7 @@ describe("adjustmentBlockers with an overrides sink", () => {
 
   it("sends an over-cap CASH discount to the sink, converted against list", () => {
     const sink: QuoteOverride[] = [];
-    expect(adjustmentBlockers([pos({ qty: 2, discountAmount: 1000 })], 50, undefined, { [POS_ID]: 40 }, null, sink))
+    expect(adjustmentBlockers([pos({ qty: 2, discountAmount: 1000 })], 50, undefined, { [POS_ID]: 40 }, sink))
       .toEqual([]);
     expect(sink).toHaveLength(1);
     expect(sink[0]).toMatchObject({ kind: "discount", limit: 40 });
@@ -122,7 +122,7 @@ describe("adjustmentBlockers with an overrides sink", () => {
     const comped = pos({ hubspotProductId: "223452690133", name: "Onsite Installation", discountPercent: 100 });
     const kiosk = pos({ hubspotProductId: "222497165009", name: "Kiosk", firstKiosk: true, discountPercent: 80 });
     const covered = pos({ coveredByPackage: "qsr-kit", discountPercent: 100 });
-    expect(adjustmentBlockers([comped, kiosk, covered], 50, undefined, { [comped.hubspotProductId]: 100 }, null, sink)).toEqual([]);
+    expect(adjustmentBlockers([comped, kiosk, covered], 50, undefined, { [comped.hubspotProductId]: 100 }, sink)).toEqual([]);
     expect(sink).toEqual([]);
   });
 
@@ -132,7 +132,7 @@ describe("adjustmentBlockers with an overrides sink", () => {
       pos({ discountPercent: 140 }),
       pos({ discountAmount: 800 }),
       pos({ billingFrequency: "monthly", billingStart: { mode: "days", days: 120 } }),
-    ], 50, 90, {}, null, sink);
+    ], 50, 90, {}, sink);
     expect(blockers).toHaveLength(3);
     expect(sink).toEqual([]);
   });

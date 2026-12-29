@@ -13,7 +13,8 @@ import {
   isPartialOrderingQuote,
   minimumTerminalsFor,
   planDefaultBillingStart,
-  planIncludesWebsite,
+  planIncludesProduct,
+  DEFAULT_QUOTE_LIMITS,
   toQuoteLine,
 } from "@/lib/quoting";
 import type { CatalogProduct, QuoteAdjustments, QuoteLine, QuoteType } from "@/types/merchant";
@@ -119,7 +120,7 @@ describe("what each plan opens with", () => {
       const terminals = minimumTerminalsFor(plan, kitPicks(kit));
       if (terminals > 0) out.set(AMS1_PRODUCT.hubspotProductId, terminals);
     }
-    if (planIncludesWebsite(plan)) out.set(WEBSITE_PRODUCT_ID, 1);
+    if (planIncludesProduct(DEFAULT_QUOTE_LIMITS, plan, WEBSITE_PRODUCT_ID)) out.set(WEBSITE_PRODUCT_ID, 1);
     if (isPartialOrderingQuote(plan)) out.set(MARKETING_ADDON_PRODUCT.hubspotProductId, 1);
     if (isMarketingQuote(plan) || isPartialOrderingQuote(plan)) {
       for (const h of MARKETING_INCLUDED_HARDWARE) out.set(h.hubspotProductId, h.qty);

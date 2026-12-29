@@ -19,7 +19,7 @@
 
 import { toLineItemProperties } from "@/lib/adapters/hubspot";
 import {
-  adjustmentBlockers, checkoutAmountBlockers, commissionExclusionOverrides, deriveOrderPoints, maxQtyFor,
+  adjustmentBlockers, checkoutAmountBlockers, DEFAULT_DISCOUNT_CAPS, commissionExclusionOverrides, deriveOrderPoints, maxQtyFor,
   quoteTotals, resolvePlatformLine, quoteTypeOf, splitQuoteLines,
 } from "@/lib/quoting";
 import { overrideFingerprint } from "@/lib/quoteOverrides";
@@ -106,6 +106,7 @@ export type CanPublishInput = {
    * re-checked for the same reason as the global above: saved lines publish
    * verbatim, so a discount allowed under an older cap must not reach an
    * unamendable document. A product absent from the map uses the global.
+   * Absent → `DEFAULT_DISCOUNT_CAPS`.
    */
   discountCaps?: Record<string, number>;
   /** Products a rep may never discount, in force NOW (`nonDiscountableOf`). Absent → the defaults in code. */
@@ -272,11 +273,12 @@ export function canPublishBillingQuote(input: CanPublishInput): CanPublishResult
   //     may approve for this one quote (2026-11-02). It publishes only when
   //     that approval still holds (see `isApproved`); anything else over a
   //     cap refuses exactly as before. The hard blockers — a malformed
-  //     discount, a discounted plan line, a delay past the ceiling — are never
+  //     discount, a discount on a product an admin marked "can't be discounted"
+  //     (the plan lines by default), a delay past the ceiling — are never
   //     approvable and always refuse.
   const isApproved = approvedOverrides(app, lines);
   const overCap: QuoteOverride[] = [];
-  for (const message of adjustmentBlockers(lines, maxDiscountPercent, maxBillingDelayDays, discountCaps ?? {}, null, overCap, nonDiscountable)) {
+  for (const message of adjustmentBlockers(lines, maxDiscountPercent, maxBillingDelayDays, discountCaps ?? DEFAULT_DISCOUNT_CAPS, overCap, nonDiscountable)) {
     add("discount_over_policy", message);
   }
   for (const override of overCap) {

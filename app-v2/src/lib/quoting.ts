@@ -1653,38 +1653,98 @@ export function resolveProcessingDisclosure(
 }
 
 /**
- * The plans whose subscription includes the Website. Preselected on them, and
- * held at $0.
+ * productId → the plans on which ONE unit of it is included free. Admin-set at
+ * /admin/settings/quote-limits since 2026-12-29 (management: "add website to
+ * MPO for free as part of the bundle"); this is only the DEFAULT, used when
+ * `quote_limit_policy.included_products` is NULL (never saved) or there is no
+ * row (`includedProductsOf`).
  *
- * It has moved twice. Added for All-in-One on 2026-10-07; the 2026-10-09 notes
- * said "Website removed from All-in-one" and it was emptied; the product owner
- * corrected that the same day — "website is included in all in one package" —
- * and it is back. The written note is the one that was wrong.
- *
- * A list you can empty rather than a hardcoded plan check, for the same reason
- * `COMPED_SERVICE_PRODUCT_IDS` is: this has now changed three times in three
- * days, and each time it should be one word.
- *
- * Emptied on 2026-10-27 on the scenario sheet's "Website is $50 a month
+ * History of the default, which is why it became a setting: the Website was
+ * added for All-in-One on 2026-10-07; the 2026-10-09 notes said "Website
+ * removed from All-in-one" and it was emptied; the product owner corrected
+ * that the same day ("website is included in all in one package"). Emptied
+ * again on 2026-10-27 on the scenario sheet's "Website is $50 a month
  * additional on any plan", and put back the same day — Elizabeth Phillips:
- * "All in one does include website for free". Every other plan pays $50.
+ * "All in one does include website for free". Until 2026-12-29 this was the
+ * hardcoded `PLANS_INCLUDING_WEBSITE`.
  */
-export const PLANS_INCLUDING_WEBSITE: readonly QuoteType[] = ["all_in_one"];
+export const DEFAULT_INCLUDED_PRODUCTS: Record<string, QuoteType[]> = {
+  [WEBSITE_PRODUCT_ID]: ["all_in_one"],
+};
 
-export function planIncludesWebsite(quoteType: QuoteType): boolean {
-  return PLANS_INCLUDING_WEBSITE.includes(quoteType);
+/** The plan inclusions in force: the admin's, or DEFAULT_INCLUDED_PRODUCTS when none is saved. */
+export function includedProductsOf(limits: Pick<QuoteLimits, "includedProducts">): Record<string, QuoteType[]> {
+  return limits.includedProducts ?? DEFAULT_INCLUDED_PRODUCTS;
 }
 
 /**
- * The Website a plan includes, marked as covered by the plan so
- * `applyPackageComp` holds it at 100% off — the same expression as the
- * marketing plan's menu boards. The Website is single-instance, so the whole line is
- * the included one; a rep can still take it off the quote.
+ * Products that can never be "included free on a plan": every line `buildQuote`
+ * DERIVES rather than takes as a pick — the plan fees, the mandatory install and
+ * training, the extra-screen license, the $0.50 pre-auth, the $0 rate
+ * disclosure — and payroll, which is billed outside the quote. Their price is
+ * already policy; a plan inclusion on one would be a second, conflicting
+ * policy. `updateQuoteLimitsAction` refuses them and `applyPlanIncludedProducts`
+ * ignores them.
  */
-export function applyPlanIncludedWebsite(quoteType: QuoteType, lines: QuoteLine[]): QuoteLine[] {
-  if (!planIncludesWebsite(quoteType)) return lines;
+export function isNeverIncludedProduct(productId: string): boolean {
+  return (
+    Object.values(PLATFORM_PRODUCTS).some(p => p.hubspotProductId === productId) ||
+    INCLUDED_SERVICE_PRODUCTS.some(s => s.hubspotProductId === productId) ||
+    productId === SOFTWARE_LICENSE_PRODUCT.hubspotProductId ||
+    productId === PRE_AUTH_PRODUCT.hubspotProductId ||
+    productId === PROCESSING_DISCLOSURE_PRODUCT.hubspotProductId ||
+    productId === PAYROLL_PRODUCT_ID
+  );
+}
+
+/** Whether this plan includes one unit of this product free, under these limits. */
+export function planIncludesProduct(
+  limits: Pick<QuoteLimits, "includedProducts">,
+  quoteType: QuoteType,
+  productId: string
+): boolean {
+  if (isNeverIncludedProduct(productId)) return false;
+  return (includedProductsOf(limits)[productId] ?? []).includes(quoteType);
+}
+
+/**
+ * ONE unit of each product this plan includes, marked as covered by the plan
+ * so `applyPackageComp` holds it at 100% off — the same expression as the
+ * marketing plans' menu boards. A line of several is SPLIT: one covered unit,
+ * the rest at list (the rep's own discount still reaches the rest), so
+ * `picksFromQuoteLines` merges the two back into the rep's quantity on reopen
+ * and the inclusion re-applies on the way out.
+ *
+ * Runs on the lines AFTER the package decomposition, so a kit keeps first
+ * claim on its hardware (a covered POS or kiosk is invisible to the kit, which
+ * would then not apply at all). A product that already has a covered unit —
+ * by a kit or the menu-board comp — is left alone: the merchant already gets
+ * one free, and an inclusion does not stack a second on top. The Website is
+ * recurring, so no kit ever touches it and the order changes nothing for it.
+ */
+export function applyPlanIncludedProducts(
+  quoteType: QuoteType,
+  lines: QuoteLine[],
+  included: Record<string, readonly QuoteType[]>
+): QuoteLine[] {
+  const ids = new Set(
+    Object.entries(included)
+      .filter(([id, plans]) => Array.isArray(plans) && plans.includes(quoteType) && !isNeverIncludedProduct(id))
+      .map(([id]) => id)
+  );
+  if (ids.size === 0) return lines;
   const planName = PLATFORM_PRODUCTS[quoteType].name;
-  return lines.map(l => (l.hubspotProductId === WEBSITE_PRODUCT_ID ? { ...l, coveredByPackage: planName } : l));
+  const done = new Set(lines.filter(l => l.coveredByPackage && ids.has(l.hubspotProductId)).map(l => l.hubspotProductId));
+
+  return lines.flatMap(line => {
+    if (
+      !ids.has(line.hubspotProductId) || done.has(line.hubspotProductId) ||
+      line.coveredByPackage || !Number.isInteger(line.qty) || line.qty < 1
+    ) return [line];
+    done.add(line.hubspotProductId);
+    const covered: QuoteLine = { ...line, qty: 1, coveredByPackage: planName };
+    return line.qty > 1 ? [covered, { ...line, qty: line.qty - 1 }] : [covered];
+  });
 }
 
 // HubSpot's hs_product_type values, in the order a configurator should show
@@ -2457,13 +2517,33 @@ export type QuoteLimits = {
   hiddenProducts?: HiddenProducts | null;
   /** Products a rep may never discount. Null = NEVER_DISCOUNTED_PRODUCT_IDS; see `nonDiscountableOf`. */
   nonDiscountable?: string[] | null;
+  /**
+   * productId → the plans on which ONE unit of it is included free (2026-12-29).
+   * Null = DEFAULT_INCLUDED_PRODUCTS; see `includedProductsOf`.
+   */
+  includedProducts?: Record<string, QuoteType[]> | null;
+};
+
+/**
+ * The per-product discount caps in force before an admin saved any, and what
+ * migration 0041 seeds onto the saved row. Onsite Installation and System
+ * Onboarding and Training carry 100: no cap and no approval (product owner,
+ * 2026-12-03: "Approval process needs to be removed [for] onsite installation
+ * & training"). That used to be a hardcoded branch in `discountCapFor`; since
+ * 2026-12-22 it is only this default, so an admin can cap them like anything
+ * else. 100 is how the settings page says "Any".
+ */
+export const DEFAULT_DISCOUNT_CAPS: Record<string, number> = {
+  [INCLUDED_SERVICE_PRODUCTS[0].hubspotProductId]: 100, // Onsite Installation
+  [INCLUDED_SERVICE_PRODUCTS[1].hubspotProductId]: 100, // System Onboarding and Training
 };
 
 export const DEFAULT_QUOTE_LIMITS: QuoteLimits = {
   unitCaps: DEFAULT_UNIT_CAPS,
-  discountCaps: {},
+  discountCaps: DEFAULT_DISCOUNT_CAPS,
   maxBillingDelayDays: DEFAULT_MAX_APPROVED_DELAY_DAYS,
   showTablets: DEFAULT_SHOW_TABLETS,
+  includedProducts: DEFAULT_INCLUDED_PRODUCTS,
 };
 
 /**
@@ -2514,7 +2594,9 @@ export function applyLineAdjustment(line: QuoteLine, adjustment: LineAdjustment 
 
 /**
  * The discount ceiling for ONE line: a PRODUCT-SPECIFIC cap when an admin set
- * one, the global cap otherwise.
+ * one, the global cap otherwise. Nothing else: since 2026-12-22 no product is
+ * special-cased here, and install/training's "no cap" is the 100 they carry
+ * in `discountCaps` (`DEFAULT_DISCOUNT_CAPS`).
  *
  * Added 2026-10-15 (product owner: "make max discounts per line item instead
  * of a global"). The global (`margin_policy.maxDiscountPercent`) did NOT go
@@ -2532,12 +2614,6 @@ function discountCapFor(
 ): { cap: number; isSpecific: boolean } {
   const specific = discountCaps[hubspotProductId];
   if (Number.isFinite(specific)) return { cap: Math.min(100, Math.max(0, specific)), isSpecific: true };
-  // Onsite Installation and System Onboarding and Training have NO cap and
-  // no approval (product owner, 2026-12-03): a rep may take them 0-100% off.
-  // A default only since 2026-12-21: a cap an admin sets for them wins.
-  if (INCLUDED_SERVICE_PRODUCTS.some(s => s.hubspotProductId === hubspotProductId)) {
-    return { cap: 100, isSpecific: false };
-  }
   return { cap: globalCap, isSpecific: false };
 }
 
@@ -2551,7 +2627,14 @@ function discountCapFor(
 // The Website came off on 2026-12-21 (product owner: "add discountability to
 // the website"). Since that day this is only the DEFAULT: the list an admin
 // saves at /admin/settings/quote-limits replaces it (`nonDiscountableOf`).
-export const NEVER_DISCOUNTED_PRODUCT_IDS: readonly string[] = [MEGA_LOANER_PRODUCT_ID];
+// The four plan lines joined it on 2026-12-22, when their hardcoded refusal
+// in `adjustmentBlockers` was removed (product owner 2026-10-15: "you cannot
+// discount the plan"), so a plan fee is now discountable exactly when an
+// admin takes it off this list. Seeded onto the saved row by migration 0041.
+export const NEVER_DISCOUNTED_PRODUCT_IDS: readonly string[] = [
+  MEGA_LOANER_PRODUCT_ID,
+  ...Object.values(PLATFORM_PRODUCTS).map(p => p.hubspotProductId),
+];
 
 /**
  * Everything wrong with the rep's edits, in the language of the person who has
@@ -2562,8 +2645,9 @@ export const NEVER_DISCOUNTED_PRODUCT_IDS: readonly string[] = [MEGA_LOANER_PROD
  * which an admin may approve on a single quote (2026-11-02). Pass `overrides`
  * and those land there, as `QuoteOverride`s, instead of in the returned list;
  * leave it out and they are refused like everything else. Every other check
- * here — 0–100, more than the line, the plan line, never-discounted products,
- * the billing-delay ceiling — stays a hard refusal either way.
+ * here — 0–100, more than the line, never-discounted products (the plan lines
+ * among them by default), the billing-delay ceiling — stays a hard refusal
+ * either way.
  */
 export function adjustmentBlockers(
   lines: QuoteLine[],
@@ -2574,19 +2658,7 @@ export function adjustmentBlockers(
    */
   maxBillingDelayDays: number = DEFAULT_MAX_APPROVED_DELAY_DAYS,
   /** Per-product discount ceilings. See `discountCapFor`. */
-  discountCaps: Record<string, number> = {},
-  /**
-   * The quote's OWN plan/platform line, when it has one — the id
-   * `resolvePlatformLine` resolved THIS BUILD, not "any platform product
-   * including retired ones". A rep may never discount the plan line at all
-   * (product owner, 2026-10-15: "you cannot discount the plan"), but a saved
-   * quote's old, now-retired platform line is dropped and re-derived under a
-   * DIFFERENT product id on reopen (see `isDroppedOnReopen`) — so scoping to
-   * the id resolved now, rather than to `isPlatformProduct`, is what keeps a
-   * legacy row with a discounted retired platform line from becoming
-   * permanently unsavable the moment it's reopened.
-   */
-  planProductId: string | null = null,
+  discountCaps: Record<string, number> = DEFAULT_DISCOUNT_CAPS,
   /** Sink for the over-cap discounts an admin may approve. See above. */
   overrides?: QuoteOverride[],
   /** Products a rep may never discount (`nonDiscountableOf`). */
@@ -2601,26 +2673,17 @@ export function adjustmentBlockers(
   const delayCap = Math.min(MAX_BILLING_DELAY_DAYS, Math.max(1, maxBillingDelayDays));
 
   for (const line of lines) {
-    const isPlanLine = planProductId !== null && line.hubspotProductId === planProductId;
     const hasDiscount =
       (line.discountPercent !== undefined && line.discountPercent !== null) ||
       (line.discountAmount !== undefined && line.discountAmount !== null);
 
-    // The plan's own subscription line can't be discounted AT ALL — not
-    // capped lower, refused outright, whatever lever the rep used. (A scoped
-    // `discountQty` give-away can't surface separately here: the plan line is
-    // always qty 1, so `splitPartialDiscount` can never split it, and any
-    // discount a rep set still lands on this one line.) This is NOT a
-    // derived comp: `COMPED_SERVICE_PRODUCT_IDS` and the package/plan-
-    // inclusion comps never touch the platform line, so nothing here can
-    // mistake AIO's own derivation for a rep's discount.
+    // A product an admin marked "can't be discounted" is refused outright,
+    // whatever lever the rep used. The plan lines are on that list by default
+    // (`NEVER_DISCOUNTED_PRODUCT_IDS`); there is no plan-line rule of its own
+    // since 2026-12-22. A retired platform line is on no list, so a legacy row
+    // carrying a discounted one still reopens and saves.
     if (nonDiscountable.includes(line.hubspotProductId) && hasDiscount && !line.coveredByPackage) {
       blockers.push(`"${line.name}" can't be discounted. Remove the discount.`);
-    } else if (isPlanLine && hasDiscount) {
-      blockers.push(
-        `"${line.name}" is the plan's own subscription line, and the plan price can't be discounted. ` +
-        `Remove the discount, or discount a different line.`
-      );
     } else {
       const { cap: lineCap, isSpecific } = discountCapFor(line.hubspotProductId, discountCaps, cap);
       const firstKioskUnit = line.firstKiosk === true && line.qty === 1;
@@ -3022,16 +3085,13 @@ export function buildQuote(
   const requiredTerminals = resolveRequiredAms1(quoteType, picks, catalog);
   const softwareLicense = resolveSoftwareLicense(picks, catalog);
 
-  // Everything a PLAN hands over at no charge, taken out of what the rep
-  // picked before anything else runs: marketing's three menu boards, and
-  // (when a plan is listed for it) the Website.
-  // Each comp is a line SPLIT, so it has to happen while these are still the
-  // picks; the covered halves then flow through the adjustment pass like a
-  // package-covered line.
-  const picksWithInclusions = applyPlanIncludedWebsite(
-    quoteType,
-    applyPlanIncludedHardware(quoteType, withRequiredTerminals(picks, requiredTerminals))
-  );
+  // Marketing's three menu boards, which the plan hands over at no charge,
+  // taken out of what the rep picked before the kit runs. The comp is a line
+  // SPLIT, so it has to happen while these are still the picks; the covered
+  // halves then flow through the adjustment pass like a package-covered line.
+  // (The admin-set plan inclusions — the Website on All-in-One by default —
+  // run just after the kit, below.)
+  const picksWithInclusions = applyPlanIncludedHardware(quoteType, withRequiredTerminals(picks, requiredTerminals));
 
   // The hardware kit, resolved against the mandatory services AND the picks —
   // it covers the AMS1 each POS ships with, a derived top-up, so restricting
@@ -3044,10 +3104,18 @@ export function buildQuote(
   //
   // Order-point counting runs BEFORE this and on the unsplit picks, which is
   // the same count either way — splitting a line preserves its total quantity.
-  const packages = decomposePackages({
+  const decomposed = decomposePackages({
     lines: [...includedServices.lines, ...picksWithInclusions],
     quoteType,
   });
+  // One unit of each product the plan includes (an admin setting since
+  // 2026-12-29, `includedProductsOf`), AFTER the kit so the kit keeps first
+  // claim on its hardware — see `applyPlanIncludedProducts`. Folded into the
+  // decomposition's lines so `packages.lines` still holds every covered line.
+  const packages: PackageDecomposition = {
+    ...decomposed,
+    lines: applyPlanIncludedProducts(quoteType, decomposed.lines, includedProductsOf(limits)),
+  };
 
   // The first kiosk is never in the kit (2026-10-29): an ordinary line,
   // marked below.
@@ -3093,7 +3161,9 @@ export function buildQuote(
   // 100% and one at list, and the marker goes on the 100% one wherever the
   // split (or "adjust each unit") put it. Read back off the saved lines, which
   // are all the publish re-check has.
-  const kioskLines = adjustedLines.filter(l => l.hubspotProductId === firstKiosk);
+  // A kiosk the plan includes (`applyPlanIncludedProducts`) is AIO's comp,
+  // not the rep's discount, so it never carries the marker.
+  const kioskLines = adjustedLines.filter(l => l.hubspotProductId === firstKiosk && !l.coveredByPackage);
   const kioskLine = kioskLines.reduce<QuoteLine | null>(
     (best, l) => (!best || lineNetAmount(l) / l.qty < lineNetAmount(best) / best.qty ? l : best),
     null
@@ -3124,7 +3194,6 @@ export function buildQuote(
   const blockers: string[] = [
     ...adjustmentBlockers(
       quoteLines, maxDiscountPercent, limits.maxBillingDelayDays, limits.discountCaps,
-      platform.status === "resolved" ? platform.line.hubspotProductId : null,
       overrides, nonDiscountableOf(limits)
     ),
     ...discountQtyBlockers(adjustments, quoteLines),

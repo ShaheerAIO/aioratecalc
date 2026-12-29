@@ -11,7 +11,8 @@ import {
 } from "@/lib/pricing";
 import {
   DEFAULT_MAX_APPROVED_DELAY_DAYS, DEFAULT_MAX_DISCOUNT_PERCENT, DEFAULT_SHOW_TABLETS,
-  DEFAULT_UNIT_CAPS, MAX_BILLING_DELAY_DAYS, QUOTE_TYPES, type HiddenProducts, type QuoteLimits,
+  DEFAULT_DISCOUNT_CAPS, DEFAULT_UNIT_CAPS, MAX_BILLING_DELAY_DAYS, QUOTE_TYPES, isNeverIncludedProduct,
+  type HiddenProducts, type QuoteLimits,
 } from "@/lib/quoting";
 import { DEFAULT_HARDWARE_COMMISSION_POLICY, type HardwareCommissionPolicy } from "@/lib/commission";
 import type { StatementAnalysis, ProcessorTier, QuoteConfig, QuoteRates, QuoteType } from "@/types/merchant";
@@ -183,7 +184,7 @@ export async function updateHardwareCommissionPolicyAction(hardwareCommissionBps
 export async function getQuoteLimits(): Promise<QuoteLimits> {
   const fallback = {
     unitCaps: DEFAULT_UNIT_CAPS,
-    discountCaps: {},
+    discountCaps: DEFAULT_DISCOUNT_CAPS,
     maxBillingDelayDays: DEFAULT_MAX_APPROVED_DELAY_DAYS,
     showTablets: DEFAULT_SHOW_TABLETS,
   };
@@ -205,13 +206,14 @@ export async function getQuoteLimits(): Promise<QuoteLimits> {
   // before this column existed, or one whose jsonb came back as something
   // other than an object, is not an answer at all.
   const caps = row.unitCaps;
-  // Same posture for discount_caps, a row written before migration 0025 reads
-  // undefined here too — falls back to {}, which means "nothing per-product
-  // yet, the global margin_policy cap applies everywhere" (see discountCapFor).
+  // Same posture for discount_caps: a saved map is used as-is (a product
+  // absent from it gets the global margin_policy cap, see discountCapFor), and
+  // a value that isn't a map falls back to DEFAULT_DISCOUNT_CAPS, like the
+  // missing row above.
   const discountCaps = row.discountCaps;
   return {
     unitCaps: caps && typeof caps === "object" && !Array.isArray(caps) ? caps : DEFAULT_UNIT_CAPS,
-    discountCaps: discountCaps && typeof discountCaps === "object" && !Array.isArray(discountCaps) ? discountCaps : {},
+    discountCaps: discountCaps && typeof discountCaps === "object" && !Array.isArray(discountCaps) ? discountCaps : DEFAULT_DISCOUNT_CAPS,
     maxBillingDelayDays: row.maxBillingDelayDays || DEFAULT_MAX_APPROVED_DELAY_DAYS,
     // A row written before migration 0020 reads undefined, which is the same
     // answer as "an admin left them hidden" — the default either way.
@@ -219,6 +221,9 @@ export async function getQuoteLimits(): Promise<QuoteLimits> {
     // Null until an admin saves the page (migration 0039): the code defaults apply.
     hiddenProducts: isStringListMap(row.hiddenProducts) ? (row.hiddenProducts as HiddenProducts) : null,
     nonDiscountable: isStringList(row.nonDiscountable) ? row.nonDiscountable : null,
+    // Null until an admin saves it (migration 0042): DEFAULT_INCLUDED_PRODUCTS applies.
+    // A row read before 0042 ran comes back undefined, the same answer.
+    includedProducts: isStringListMap(row.includedProducts) ? (row.includedProducts as Record<string, QuoteType[]>) : null,
   };
 }
 
@@ -279,6 +284,26 @@ export async function updateQuoteLimitsAction(input: QuoteLimits): Promise<void>
     if (!isStringList(input.nonDiscountable)) throw new Error("The can't-be-discounted list didn't come through as a list of products.");
     nonDiscountable = [...new Set(input.nonDiscountable)];
   }
+  // Plan inclusions (2026-12-29): only real plans, a product included on none
+  // is dropped, and a derived line (plan fee, install/training, license,
+  // pre-auth, rate disclosure) or payroll is REFUSED rather than dropped — a
+  // silent drop would show the admin a saved tick that does nothing.
+  let includedProducts: Record<string, QuoteType[]> | null = null;
+  if (input.includedProducts != null) {
+    if (!isStringListMap(input.includedProducts)) throw new Error("The included-free products didn't come through as a list of plans per product.");
+    includedProducts = {};
+    for (const [productId, list] of Object.entries(input.includedProducts)) {
+      const valid = [...new Set(list)].filter(p => plans.has(p)) as QuoteType[];
+      if (!valid.length) continue;
+      if (isNeverIncludedProduct(productId)) {
+        throw new Error(
+          `Product ${productId} can't be included free on a plan: it's a plan fee, a mandatory service, ` +
+          `the screen license, the checkout pre-auth, the rate disclosure or payroll, which EasyOB prices itself.`
+        );
+      }
+      includedProducts[productId] = valid;
+    }
+  }
 
   const [existing] = await db.select({ id: quoteLimitPolicy.id }).from(quoteLimitPolicy).where(eq(quoteLimitPolicy.isActive, true)).limit(1);
   const values = {
@@ -288,6 +313,7 @@ export async function updateQuoteLimitsAction(input: QuoteLimits): Promise<void>
     showTablets: input.showTablets === true,
     hiddenProducts,
     nonDiscountable,
+    includedProducts,
     updatedByUserId: effective.userId,
     updatedAt: new Date(),
   };

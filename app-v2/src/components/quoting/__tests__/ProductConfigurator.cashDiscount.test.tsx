@@ -254,3 +254,31 @@ describe("the percentage lever still rounds to one decimal", () => {
     await waitFor(() => expect(storedPercent()).toBe(100));
   });
 });
+
+// 2026-12-22: the plan line's drawer follows the saved "can't be discounted"
+// list like any product. It is on that list by default.
+describe("the plan line's discount inputs", () => {
+  const PLAN = "All-in-One Platform";
+  const openAdjust = async () => {
+    const toggles = await screen.findAllByRole("button", { name: /Adjust/ });
+    for (const t of toggles) fireEvent.click(t);
+  };
+
+  it("are hidden while the plan is on the list (the default)", async () => {
+    render(<Host qty={1} />);
+    await waitFor(() => expect(listQuotableProductsAction).toHaveBeenCalled());
+    await openAdjust();
+    await screen.findByLabelText(`When billing starts for ${PLAN}`);
+    expect(screen.queryByLabelText(`Discount percent for ${PLAN}`)).toBeNull();
+    expect(screen.getAllByText(/This product can.t be discounted/).length).toBeGreaterThan(0);
+  });
+
+  it("are offered once an admin takes the plan off the list", async () => {
+    getQuoteLimits.mockResolvedValue({ unitCaps: {}, maxBillingDelayDays: 90, showTablets: false, nonDiscountable: [] });
+    render(<Host qty={1} />);
+    await waitFor(() => expect(listQuotableProductsAction).toHaveBeenCalled());
+    await waitFor(() => expect(getQuoteLimits).toHaveBeenCalled());
+    await openAdjust();
+    expect(await screen.findByLabelText(`Discount percent for ${PLAN}`)).toBeTruthy();
+  });
+});

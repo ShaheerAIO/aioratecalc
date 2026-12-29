@@ -1,163 +1,75 @@
 /* Hallmark · genre: modern-minimal · designed-as-app */
+/* Centred app column; defaults card, sticky toolbar, grouped product rows on a
+   shared grid, sticky save bar. */
 
 .page {
   min-height: 100dvh;
   background: var(--paper);
   color: var(--ink);
-  font-family: var(--font-body);
-  padding: var(--space-2xl) var(--space-lg) var(--space-3xl);
+  font: 0.875rem/1.5 var(--font-body);
+  padding: var(--space-xl) var(--space-lg) var(--space-lg);
 }
 
-/* Two columns of caps need the room; one column of them was a page you had
-   to scroll past rather than read. */
-.wrap {
-  max-width: 68rem;
-  margin-inline: auto;
-}
+.wrap { max-width: var(--measure-app); margin-inline: auto; }
 
-.back {
-  font-size: 0.8rem;
-  font-weight: 600;
-  color: var(--ink-3);
-  text-decoration: none;
-}
+.wrap input,
+.wrap button { font: inherit; color: inherit; }
 
+.wrap button { cursor: pointer; }
+
+.wrap :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.loading { padding: var(--space-2xl); text-align: center; color: var(--ink-3); }
+
+.back { font-size: 0.8rem; font-weight: 600; color: var(--ink-3); text-decoration: none; }
 .back:hover { color: var(--ink-2); }
 
-.back:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
+.title,
+.h2 { font-family: var(--font-display); font-weight: 800; margin: 0; }
+.title { font-size: 2rem; line-height: 1.1; margin-top: var(--space-sm); }
+.h2 { font-size: 1.15rem; display: inline; }
 
-.header {
-  margin-top: var(--space-md);
-  margin-bottom: var(--space-lg);
-  max-width: 44rem;
-}
+.subtitle { color: var(--ink-2); max-width: 44rem; margin: var(--space-xs) 0 0; }
 
-.headerTitle {
-  font-family: var(--font-display);
-  font-weight: 800;
-  font-size: clamp(1.5rem, 2vw + 1rem, 2rem);
-  letter-spacing: -0.02em;
-  line-height: 1.1;
-  margin: 0 0 var(--space-sm);
-}
+.muted { color: var(--ink-3); font-size: 0.8rem; margin: 0; }
 
-.headerSubtitle {
-  color: var(--ink-2);
-  font-size: 0.9rem;
-  line-height: 1.6;
-  margin: 0;
-}
-
-.loading {
-  padding: var(--space-2xl);
-  text-align: center;
-  color: var(--ink-3);
-}
-
-.panel {
+.card {
+  display: block;
   background: var(--paper-2);
   border: 1px solid var(--rule);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-whisper);
-  padding: var(--space-lg);
-  margin-bottom: var(--space-lg);
+  margin-top: 1.25rem;
 }
 
-/* The two ceilings, side by side — they are the same KIND of decision
-   (raising one IS the approval for going past it), so they read as a pair. */
-.pair {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
-  gap: var(--space-lg);
-}
+.pad { padding: 1.25rem; }
 
-.field { min-width: 0; }
+.defaults { display: flex; flex-wrap: wrap; gap: var(--space-lg); margin-top: var(--space-sm); }
+.defaults > div { flex: 1 1 18rem; }
 
-.label {
-  display: block;
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--ink-2);
-  margin-bottom: var(--space-2xs);
-}
+.label { display: block; font-weight: 600; font-size: 0.8rem; color: var(--ink-2); margin-bottom: var(--space-2xs); }
 
-/* A number and its unit, so "90" is never read as dollars or percent. */
-.affix {
-  display: inline-flex;
-  align-items: baseline;
-  gap: var(--space-2xs);
-}
-
-.unit {
-  font-size: 0.8rem;
-  color: var(--ink-3);
-}
-
-.numInput {
-  width: 5.5rem;
-  text-align: right;
-  padding: var(--space-2xs) var(--space-sm);
+.numInput,
+.capInput,
+.search {
   background: var(--paper);
   border: 1px solid var(--rule);
-  border-radius: var(--radius-sm);
-  color: var(--ink);
-  font-family: var(--font-body);
-  font-size: 0.9rem;
-  outline: none;
+  border-radius: 10px;
+  padding: 0.3rem 0.6rem;
 }
 
-.numInput:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
+.numInput { width: 5.5rem; text-align: right; }
 
-.hint {
-  font-size: 0.78rem;
-  line-height: 1.5;
-  color: var(--ink-3);
-  margin: var(--space-2xs) 0 0;
-}
-
-.saveButton {
-  font-family: var(--font-body);
-  padding: var(--space-sm) var(--space-xl);
-  border-radius: var(--radius-pill);
+.help summary { cursor: pointer; font-weight: 700; color: var(--accent-2-text); }
+.help dl {
+  display: grid;
+  grid-template-columns: minmax(8rem, 11rem) 1fr;
+  gap: 0.4rem var(--space-md);
+  margin: var(--space-sm) 0 0;
   font-size: 0.85rem;
-  font-weight: 700;
-  cursor: pointer;
-  border: none;
-  background: var(--accent);
-  color: white;
-  transition: background 150ms var(--ease-out), opacity 150ms var(--ease-out);
 }
-
-.saveButton:disabled { opacity: 0.6; cursor: default; }
-
-.saveButton[data-saved="true"] { background: var(--success); }
-
-.saveButton:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-
-.saveButton:active { transform: scale(0.97); }
-
-@media (prefers-reduced-motion: reduce) {
-  .saveButton { transition-duration: 1ms; }
-}
-
-/* ── Quote limits only ───────────────────────────────────────────────────── */
-
-.sectionHead {
-  font-family: var(--font-display);
-  font-weight: 800;
-  font-size: 1.1rem;
-  letter-spacing: -0.01em;
-  margin: 0 0 var(--space-sm);
-}
+.help dt { font-weight: 700; }
+.help dd { margin: 0; color: var(--ink-2); }
 
 .notice {
   background: var(--paper-2);
@@ -167,154 +79,220 @@
   padding: var(--space-md);
   font-size: 0.85rem;
   color: var(--ink-2);
-  margin-bottom: var(--space-lg);
+  margin-top: 1.25rem;
 }
 
-/* Two columns of caps, filled COLUMN-WISE so the alphabetical order still
-   runs top-to-bottom down the first column rather than zig-zagging across. */
-.capGrid {
-  columns: 2;
-  column-gap: var(--space-xl);
+.toolbar {
+  position: sticky;
+  top: var(--nav-offset, 0px);
+  z-index: 5;
+  background: var(--paper);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+  padding: 0.9rem 0 0.6rem;
+  margin-top: var(--space-sm);
 }
 
-/* One row per product. The name takes whatever is left so the boxes line up
-   in a column the eye can run down — a cap is read by comparing it to the
-   ones above and below it, not in isolation. */
-.capRow {
+.search { flex: 1 1 14rem; max-width: 20rem; }
+
+.wrap .chip {
+  border: 1px solid var(--rule);
+  background: var(--paper-2);
+  border-radius: var(--radius-pill);
+  padding: 0.3rem 0.9rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.wrap .chip[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--paper-2); }
+
+.shead { padding: var(--space-md) 1.25rem 0.6rem; }
+summary.shead { cursor: pointer; }
+
+.row,
+.colhead {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 13.5rem 6.5rem 20rem;
+  gap: var(--space-md);
+  padding: var(--space-sm) 1.25rem;
+  border-top: 1px solid var(--rule);
+  align-items: start;
+}
+
+.colhead { padding-block: 0.4rem; font-size: 0.72rem; font-weight: 700; color: var(--ink-3); }
+
+.name { font-weight: 600; position: relative; }
+
+.dot {
+  position: absolute;
+  left: -12px;
+  top: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.meta { display: flex; flex-wrap: wrap; gap: 0.25rem 0.5rem; align-items: center; margin-top: 0.125rem; }
+
+.tag {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--accent-2-text);
+  background: color-mix(in oklab, var(--accent-2) 12%, transparent);
+  border-radius: var(--radius-pill);
+  padding: 1px 8px;
+}
+
+.wrap .reset {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--accent-text);
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.plans { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+
+.wrap .pill {
+  height: 30px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--rule);
+  background: transparent;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--ink-3);
+  padding: 0;
   display: flex;
   align-items: center;
-  gap: var(--space-md);
-  padding: var(--space-2xs) 0;
-  border-bottom: 1px solid var(--rule);
-  /* Without this a row can be split across the column break. */
-  break-inside: avoid;
+  justify-content: center;
+  gap: 2px;
+}
+
+.wrap .pill[aria-pressed="true"] {
+  background: color-mix(in oklab, var(--accent) 14%, transparent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.wrap .pill.pillFree[aria-pressed="true"] {
+  background: var(--success);
+  border-color: var(--success);
+  color: white;
+}
+
+.wrap .pill.pillKit {
+  background: color-mix(in oklab, var(--accent-2) 14%, transparent);
+  border-color: var(--accent-2);
+  color: var(--accent-2-text);
+  cursor: help;
+}
+
+.wrap .pill.pillNa { border-style: dashed; cursor: help; opacity: 0.6; }
+
+.lockIcon { width: 9px; height: 11px; fill: currentColor; }
+
+.auto { font-size: 0.8rem; font-weight: 700; color: var(--ink-2); padding-top: 0.25rem; }
+
+.capInput { width: 100%; text-align: right; }
+
+.note { font-size: 0.7rem; color: var(--warning); margin-top: 3px; line-height: 1.3; }
+
+.seg {
+  display: flex;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--paper);
+  overflow: hidden;
+}
+
+.seg > * {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ink-3);
+  min-height: 30px;
+}
+
+.seg > * + * { border-left: 1px solid var(--rule); }
+
+.wrap .seg button { border: 0; background: transparent; font-weight: 700; }
+.wrap .seg > button { padding: 0 0.9rem; }
+.wrap .seg > button[aria-pressed="true"] { background: var(--ink); color: var(--paper-2); }
+/* The segmented box clips an outside focus ring. */
+.wrap .seg button:focus-visible { outline-offset: -2px; }
+
+.upto { flex: 1; display: flex; align-items: center; justify-content: center; gap: 4px; }
+.upto[data-on="true"] { background: var(--ink); color: var(--paper-2); }
+.wrap .upto button { padding: 0; color: inherit; }
+
+.wrap .upto input {
+  width: 6.6rem;
+  padding: 1px 6px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  text-align: right;
+}
+
+.line { font-size: 0.75rem; color: var(--ink-2); margin-top: var(--space-2xs); }
+
+.locked {
+  grid-column: 2 / -1;
+  background: var(--paper);
+  border: 1px dashed var(--rule);
+  border-radius: 10px;
+  padding: 0.45rem 0.75rem;
+  font-size: 0.8rem;
+  color: var(--ink-2);
+}
+
+.empty { padding: var(--space-xl); text-align: center; }
+
+.bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 6;
+  background: var(--paper-2);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-lg);
+  padding: var(--space-sm) 1.25rem calc(var(--space-sm) + env(safe-area-inset-bottom));
+  margin-top: 1.25rem;
+}
+
+.bar .notice { margin: 0 0 var(--space-sm); }
+
+.barRow { display: flex; align-items: center; gap: var(--space-sm); }
+.barRow span { flex: 1; font-weight: 700; }
+
+.wrap .btn {
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--rule);
+  background: transparent;
+  padding: 0.5rem 1.25rem;
+  font-weight: 700;
+}
+
+.wrap .btn.go { background: var(--accent); border-color: var(--accent); color: white; }
+.wrap .btn:disabled { opacity: 0.45; cursor: default; }
+
+@media (max-width: 60rem) {
+  .colhead { display: none; }
+  .row { grid-template-columns: 1fr 1fr; }
+  .row > :first-child,
+  .row > .disc,
+  .locked { grid-column: 1 / -1; }
 }
 
 @media (max-width: 40rem) {
-  .capGrid { columns: 1; }
+  .row { grid-template-columns: 1fr; }
+  .row > * { grid-column: 1 / -1; }
+  .help dl { grid-template-columns: 1fr; }
+  .wrap .seg > button { padding: 0 0.5rem; }
+  .wrap .upto input { width: 5.6rem; }
 }
-
-.capName {
-  flex: 1;
-  min-width: 0;
-  font-size: 0.85rem;
-  color: var(--ink-2);
-}
-
-.capInput {
-  width: 5rem;
-  flex: none;
-  text-align: right;
-  padding: var(--space-2xs) var(--space-sm);
-  background: var(--paper);
-  border: 1px solid var(--rule);
-  border-radius: var(--radius-sm);
-  color: var(--ink);
-  font-family: var(--font-body);
-  font-size: 0.85rem;
-  outline: none;
-}
-
-.capInput:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-
-.toggleRow {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-sm);
-  margin-top: var(--space-lg);
-  padding-top: var(--space-md);
-  border-top: 1px solid var(--rule);
-  font-size: 0.85rem;
-  color: var(--ink-2);
-  cursor: pointer;
-}
-
-.toggleRow input { flex: none; margin-top: 0.2rem; accent-color: var(--accent); }
-
-.toggleHint {
-  display: block;
-  font-size: 0.78rem;
-  line-height: 1.5;
-  color: var(--ink-3);
-  margin-top: var(--space-2xs);
-}
-
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-md);
-}
-
-.resetButton {
-  font-family: var(--font-body);
-  padding: var(--space-sm) var(--space-lg);
-  border-radius: var(--radius-pill);
-  font-size: 0.82rem;
-  font-weight: 600;
-  cursor: pointer;
-  border: 1px solid var(--rule);
-  background: transparent;
-  color: var(--ink-2);
-}
-
-.resetButton:hover { color: var(--ink); border-color: var(--ink-3); }
-
-.resetButton:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-}
-
-/* One table, one row per product: Product | Unit cap | Max discount %. */
-.limitsTable {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-.limitsTable th {
-  font-size: 0.75rem;
-  font-weight: 700;
-  color: var(--ink-3);
-  text-align: right;
-  padding: var(--space-2xs) var(--space-sm);
-  border-bottom: 1px solid var(--rule);
-  white-space: nowrap;
-}
-
-.limitsTable th:first-child,
-.limitsTable td:first-child { text-align: left; }
-
-.limitsTable td {
-  padding: var(--space-2xs) var(--space-sm);
-  border-bottom: 1px solid var(--rule);
-  text-align: right;
-}
-
-.limitsTable td:first-child {
-  font-size: 0.85rem;
-  color: var(--ink-2);
-}
-
-/* "Offered on": one checkbox per plan, under a matching row of short labels. */
-.plansHead { text-align: center !important; }
-
-.planLabels,
-.planChecks {
-  display: grid;
-  grid-template-columns: repeat(4, 2.5rem);
-  justify-items: center;
-}
-
-.planLabels {
-  margin-top: var(--space-2xs);
-  font-weight: 600;
-}
-
-.planNa { color: var(--ink-3); font-size: 0.8rem; }
-
-.limitsTable input[type="checkbox"] { accent-color: var(--accent); }
-
-.capInput:disabled { opacity: 0.4; }

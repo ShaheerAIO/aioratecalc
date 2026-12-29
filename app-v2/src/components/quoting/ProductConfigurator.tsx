@@ -52,10 +52,10 @@ import {
   minimumTerminalsFor,
   nonDiscountableOf,
   planDefaultBillingStart,
-  planIncludesWebsite,
+  planIncludesProduct,
+  includedProductsOf,
   toQuoteLine,
   unitsFromQuoteLines,
-  WEBSITE_PRODUCT_ID,
   type BuiltQuote,
   type QuoteLimits,
 } from "@/lib/quoting";
@@ -708,15 +708,15 @@ export default function ProductConfigurator({
       }
 
       // Everything else the plan includes and the rep would otherwise have to
-      // add by hand: the Website on a plan listed for it, the three Menu Board
-      // Computers on Marketing Only — and on Marketing Partial Ordering, whose
-      // marketing line (and so the boards) is no longer optional (2026-10-30).
-      // All are held at $0 by the plan comps, so leaving them off doesn't save
-      // the merchant anything — it just omits what they were promised.
+      // add by hand: the three Menu Board Computers on Marketing Only — and on
+      // Marketing Partial Ordering, whose marketing line (and so the boards) is
+      // no longer optional (2026-10-30) — and one of each product an admin set
+      // as included free on this plan (`includedProductsOf`; the Website on
+      // All-in-One by default), unless it isn't offered on the plan or an admin
+      // hid it there. All are held at $0 by the plan comps, so leaving them off
+      // doesn't save the merchant anything — it just omits what they were
+      // promised.
       const included: ProductPick[] = [];
-      if (planIncludesWebsite(next) && allowed.has(WEBSITE_PRODUCT_ID)) {
-        included.push({ hubspotProductId: WEBSITE_PRODUCT_ID, qty: 1 });
-      }
       if (isPartialOrderingQuote(next)) {
         const marketing = catalog.find(p => allowed.has(p.hubspotProductId) && isNamedProduct(MARKETING_ADDON_PRODUCT, p));
         if (marketing) included.push({ hubspotProductId: marketing.hubspotProductId, qty: 1 });
@@ -727,6 +727,13 @@ export default function ProductConfigurator({
             .filter(h => allowed.has(h.hubspotProductId))
             .map(h => ({ hubspotProductId: h.hubspotProductId, qty: h.qty }))
         );
+      }
+      for (const id of Object.keys(includedProductsOf(limits))) {
+        if (
+          planIncludesProduct(limits, next, id) && allowed.has(id) &&
+          !(hiddenProducts[id] ?? []).includes(next) &&
+          !included.some(p => p.hubspotProductId === id)
+        ) included.push({ hubspotProductId: id, qty: 1 });
       }
 
       const have = new Set([...kept, ...fromKit].map(p => p.hubspotProductId));
@@ -1199,16 +1206,12 @@ export default function ProductConfigurator({
     // decision the rep did not make, and that is what the first version of
     // this control did (type $100, watch it settle to $100.37).
     const cashDiscount = l.discountAmount ?? null;
-    // The plan's own subscription line can never be discounted (product
-    // owner, 2026-10-15: "you cannot discount the plan") — so its drawer
-    // hides the Discount block and the per-unit mode entirely. The
-    // billing-start control stays: this is exactly the line that carries the
-    // 45-day delay, and taking the whole drawer away would break that.
-    const isPlanLine = platform.line?.hubspotProductId === id;
-    // Products an admin marked "can't be discounted" (Loaner and Website by
-    // default, 2026-10-30): no discount inputs either, billing start stays.
-    // Nor payroll (2026-11-11): it is always 100% off, billed outside the quote.
-    const noDiscount = isPlanLine || nonDiscountableOf(limits).includes(id) || billedSeparately;
+    // Products an admin marked "can't be discounted" at Admin → Quote limits
+    // (the Loaner and the plan lines by default): their drawer hides the
+    // Discount block and the per-unit mode, and keeps the billing-start
+    // control, which on the plan line carries its delay. Nor payroll
+    // (2026-11-11): it is always 100% off, billed outside the quote.
+    const noDiscount = nonDiscountableOf(limits).includes(id) || billedSeparately;
 
     return (
       <div className={styles.adjustWrap}>
@@ -1447,8 +1450,8 @@ export default function ProductConfigurator({
             {/* Several units on one line: the rep may want them treated
                 differently — one free, one started later. Offered on any line
                 with more than one unit, and always while already in the mode so
-                it can be left. Never on the plan line — it carries no discount
-                to scope per unit, and it is always qty 1 regardless. */}
+                it can be left. Never on a line that can't be discounted: there
+                is no discount to scope per unit. */}
             {(l.qty > 1 || unitMode) && !noDiscount && (
               <button
                 type="button"
@@ -1459,12 +1462,7 @@ export default function ProductConfigurator({
               </button>
             )}
 
-            {isPlanLine ? (
-              <p className={styles.adjustNote}>
-                The plan price is fixed and can&apos;t be discounted — delay when billing starts
-                instead.
-              </p>
-            ) : billedSeparately ? (
+            {billedSeparately ? (
               <p className={styles.adjustNote}>
                 Payroll is billed separately, outside this quote, so it shows here at $0.
               </p>

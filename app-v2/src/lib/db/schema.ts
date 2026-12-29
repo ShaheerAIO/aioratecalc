@@ -125,6 +125,10 @@ export const quoteLimitPolicy = pgTable("quote_limit_policy", {
   // empty list stays a real answer ("nothing hidden").
   hiddenProducts: jsonb("hidden_products").$type<Record<string, string[]>>(),
   nonDiscountable: jsonb("non_discountable").$type<string[]>(),
+  // Migration 0042 (2026-12-29): productId → the plans on which one unit of it
+  // is included free (management: the Website free on MPO). NULL = never
+  // saved: DEFAULT_INCLUDED_PRODUCTS in quoting.ts (`includedProductsOf`).
+  includedProducts: jsonb("included_products").$type<Record<string, string[]>>(),
   updatedByUserId: uuid("updated_by_user_id").references(() => users.id),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   isActive: boolean("is_active").notNull().default(true),

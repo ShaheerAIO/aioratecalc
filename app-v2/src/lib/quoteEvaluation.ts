@@ -13,9 +13,8 @@
 // (`preconditions.ts`) all agree: each recomputes from the same row. The line
 // half is what `buildQuote` reports as `BuiltQuote.overrides` for those same
 // lines (it runs the same `adjustmentBlockers` sink, unit-cap sum and
-// `commissionExclusionOverrides` over its finished `quoteLines`); the plan-line
-// id it also passes only changes a HARD refusal, which a saved row can never
-// carry.
+// `commissionExclusionOverrides` over its finished `quoteLines`), with the
+// same saved `discountCaps` and `nonDiscountable`.
 
 import { getMaxDiscountPercent, getPricingPreviewAction, getQuoteLimits } from "@/lib/actions/pricing";
 import { getRateMatrix } from "@/lib/actions/rateMatrix";
@@ -47,7 +46,7 @@ async function lineOverrides(app: EvaluatedQuote): Promise<QuoteOverride[]> {
   // Only the override sink is read: the hard refusals were enforced when the
   // lines were derived, and a saved row cannot carry one.
   adjustmentBlockers(
-    lines, maxDiscountPercent, limits.maxBillingDelayDays, limits.discountCaps, null, out, nonDiscountableOf(limits)
+    lines, maxDiscountPercent, limits.maxBillingDelayDays, limits.discountCaps, out, nonDiscountableOf(limits)
   );
   // Summed per product, exactly as buildQuote sums them.
   const qtyByProduct = new Map<string, { name: string; qty: number }>();

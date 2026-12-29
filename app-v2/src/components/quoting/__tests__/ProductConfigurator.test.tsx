@@ -11,7 +11,7 @@
 // flight when the rep clicked (so there was nothing to seed from).
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { useState } from "react";
-import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, cleanup, act } from "@testing-library/react";
 import type { CatalogProduct, QuoteAdjustments, QuoteType } from "@/types/merchant";
 
 // Hoisted with the vi.mock call below it, because the component under test is
@@ -255,5 +255,45 @@ describe("the quote note", () => {
   it("is an optional box at the delay the plan itself seeds", async () => {
     render(withDelay(45, ""));
     await waitFor(() => expect(screen.getByText("Note (optional)")).toBeTruthy());
+  });
+});
+
+// ── Products a plan includes free (an admin setting since 2026-12-29) ──────
+// Management: the Website free on MPO "as part of the bundle". The plan card
+// preselects what the saved setting includes on it, as it always did for the
+// Website on All-in-One.
+describe("plan-included products", () => {
+  const MPO_CATALOG: CatalogProduct[] = [
+    ...CATALOG,
+    { hubspotProductId: "343582047937", name: "AIO Marketing Partial Ordering", price: 299, billingFrequency: "monthly", productType: "Software" },
+    { hubspotProductId: "343374665412", name: "Online Ordering", price: 0, billingFrequency: "monthly", productType: "Software" },
+    { hubspotProductId: "343579168455", name: "Marketing (Partial Ordering)", price: 0, billingFrequency: "monthly", productType: "" },
+  ];
+  const openMpo = async (limits: Record<string, unknown>) => {
+    listQuotableProductsAction.mockResolvedValue({ products: MPO_CATALOG, all: MPO_CATALOG, error: null });
+    getQuoteLimits.mockResolvedValue({ unitCaps: {}, maxBillingDelayDays: 90, showTablets: false, ...limits });
+    render(<Host />);
+    await waitFor(() => expect(listQuotableProductsAction).toHaveBeenCalled());
+    await act(async () => {});
+    fireEvent.click(planCard(/Marketing Partial Ordering/));
+    await waitFor(() => expect(picksText()).toContain("223511653103:3"));
+  };
+
+  it("preselects the Website on MPO when the setting includes it there", async () => {
+    await openMpo({ includedProducts: { [WEBSITE]: ["all_in_one", "marketing_partial"] } });
+    expect(picksText()).toContain(`${WEBSITE}:1`);
+  });
+
+  it("doesn't when nothing is saved: the default includes it on All-in-One only", async () => {
+    await openMpo({});
+    expect(picksText()).not.toContain(WEBSITE);
+  });
+
+  it("doesn't when an admin hid it on MPO", async () => {
+    await openMpo({
+      includedProducts: { [WEBSITE]: ["marketing_partial"] },
+      hiddenProducts: { [WEBSITE]: ["marketing_partial"] },
+    });
+    expect(picksText()).not.toContain(WEBSITE);
   });
 });
