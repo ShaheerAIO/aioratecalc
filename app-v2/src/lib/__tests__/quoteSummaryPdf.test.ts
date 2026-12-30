@@ -72,12 +72,12 @@ describe("quoteSummarySections", () => {
 
   it("mirrors the on-screen grouping", () => {
     expect(sections.map(s => s.title)).toEqual([
-      "Configuration", "Software", "One-time (invoiced separately)", "Payment details",
+      "Software", "One-time (invoiced separately)", "Payment details",
     ]);
   });
 
   it("carries the key lines and totals", () => {
-    expect(flat).toContain("Configured for 3 licenses (Phone-AI ordering).");
+    expect(flat).not.toMatch(/Configur/);
     expect(flat).toContain("All-in-One Platform");
     expect(flat).toContain("$399.00/mo");
     expect(flat).toContain("Monthly total");

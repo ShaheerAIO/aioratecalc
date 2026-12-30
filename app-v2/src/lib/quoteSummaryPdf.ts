@@ -19,7 +19,7 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import { lineDescription } from "@/lib/lineDescriptions";
 import {
-  CHANNEL_LABELS, CHARGEBACK_FEE, RETRIEVAL_FEE, describeBillingStart, isBilledSeparately, isInvoicedLine, lineListAmount,
+  CHARGEBACK_FEE, RETRIEVAL_FEE, describeBillingStart, isBilledSeparately, isInvoicedLine, lineListAmount,
   lineNetAmount,
 } from "@/lib/quoting";
 import { displayName, splitRecurringLines, type RecurringTotals } from "@/lib/quoteSummarySections";
@@ -85,21 +85,12 @@ function monthlyTotalRow(t: RecurringTotals): SummaryRow {
  * anything the checkout itself takes, the one-time lines (with package-covered items under their own
  * heading), then the payment rates. Totals come from the server-computed
  * `lineTotals`, so "never sum across billing frequencies" keeps one owner.
+ *
+ * No license count, unlike on screen (2026-12-30): it served no purpose here.
  */
 export function quoteSummarySections(quote: CustomerSafeQuote): SummarySection[] {
   const sections: SummarySection[] = [];
   const invoiced = quote.oneTimeInvoiced;
-
-  if (quote.orderPoints && quote.orderPoints.total > 0) {
-    const channels = (quote.orderPoints.channels ?? [])
-      .map(id => CHANNEL_LABELS[id])
-      .filter((label): label is string => Boolean(label));
-    const n = quote.orderPoints.total;
-    sections.push({
-      title: "Configuration",
-      rows: [{ label: `Configured for ${n} license${n === 1 ? "" : "s"}${channels.length ? ` (${channels.join(", ")})` : ""}.` }],
-    });
-  }
 
   if (quote.lines.length > 0 && quote.lineTotals) {
     const totals = quote.lineTotals;
