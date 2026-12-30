@@ -209,7 +209,7 @@ describe("New Prospect — Standard rates toggle", () => {
 });
 
 describe("New Prospect — Export PDF", () => {
-  it("is enabled with no deal once the pricing is complete, and shows a refusal", async () => {
+  it("is enabled with no deal and no volume or ticket, and shows a refusal", async () => {
     openProspectFromDealAction.mockResolvedValue({ ok: false, message: "No such deal" });
     exportQuotePdfAction.mockResolvedValue({ ok: false, message: "Needs an admin's approval" });
     render(<NewProspectPage />);
@@ -218,15 +218,14 @@ describe("New Prospect — Export PDF", () => {
     expect(exportButton().disabled).toBe(true);
 
     fireEvent.click(screen.getByRole("button", { name: "Pick plan" }));
-    expect(exportButton().disabled).toBe(true);
-    await priceOffTheCard();
+    expect(screen.getByText(VOLUME_BLOCK)).toBeTruthy();
     expect(exportButton().disabled).toBe(false);
     expect(createButton().disabled).toBe(true);
 
     fireEvent.click(exportButton());
     await screen.findByText("Needs an admin's approval");
     expect(exportQuotePdfAction.mock.calls[0][0]).toMatchObject({
-      quoteType: "all_in_one", quoteConfig: { monthlyVolume: 80000, avgTicket: 25 }, businessName: "",
+      quoteType: "all_in_one", quoteConfig: null, standardRates: false, businessName: "",
     });
     expect(createProspectAction).not.toHaveBeenCalled();
   });

@@ -42,6 +42,7 @@ import {
   longestBillingDelayDays, planDefaultBillingDelayDays,
   quoteHasProcessing,
   quoteNoteBlockers, quoteTypeOf, toQuoteLine,
+  PROCESSING_DISCLOSURE_PRODUCT,
 } from "@/lib/quoting";
 import { shouldAdvance } from "@/lib/stages";
 import { DEFAULT_QUOTE_RATES, MAX_PLAUSIBLE_CARD_RATE } from "@/types/merchant";
@@ -1306,6 +1307,9 @@ export type ExportQuotePdfResult =
  * createProspectAction, but SAVES NOTHING — no row, no HubSpot write, no email,
  * no approval ticket. A quote with overrides is exported for an admin only.
  *
+ * Rates are OPTIONAL here (2026-12-30), unlike on a send: with no volume and
+ * ticket, and standard rates off, the PDF lists the products and no rates.
+ *
  * Refusals are returned, not thrown: production redacts thrown messages.
  */
 export async function exportQuotePdfAction(input: {
@@ -1330,11 +1334,14 @@ export async function exportQuotePdfAction(input: {
     rated && input.quoteConfig && input.quoteConfig.monthlyVolume > 0 && input.quoteConfig.avgTicket > 0
       ? input.quoteConfig
       : null;
-  if (rated && !quoteConfig && !(await isStandardCardRequest(input))) return refuse(VOLUME_TICKET_REQUIRED);
+  if (rated && !quoteConfig && input.standardRates && !(await isStandardCardRequest(input))) {
+    return refuse(VOLUME_TICKET_REQUIRED);
+  }
+  const showRates = rated && (!!quoteConfig || !!input.standardRates);
 
   let derived: Awaited<ReturnType<typeof deriveQuoteLines>>;
   try {
-    assertRatePlausible(rated, input.quoteRates);
+    assertRatePlausible(showRates, input.quoteRates);
     derived = await deriveQuoteLines(
       quoteType, input.picks ?? [], input.channels ?? [], input.adjustments ?? {},
       (input.quoteNote ?? "").trim() || null
@@ -1347,8 +1354,8 @@ export async function exportQuotePdfAction(input: {
     quoteType,
     quoteConfig,
     analysis: null,
-    quoteRates: rated ? (input.quoteRates ?? DEFAULT_QUOTE_RATES) : null,
-    pricingModel: rated ? input.pricingModel : null,
+    quoteRates: showRates ? (input.quoteRates ?? DEFAULT_QUOTE_RATES) : null,
+    pricingModel: showRates ? input.pricingModel : null,
     quoteLines: derived.quoteLines,
   };
   const quote = buildCustomerSafeQuote({ ...basis, orderPoints: derived.orderPoints, targetMargin: null });
@@ -1361,7 +1368,16 @@ export async function exportQuotePdfAction(input: {
   }
 
   const businessName = input.businessName?.trim() || null;
-  const bytes = await renderQuoteSummaryPdf({ quote, businessName, acceptedAt: null });
+  // Without rates, drop the payment section (it would print the default rates)
+  // and the $0 card-rate disclosure line.
+  const shown = rated && !showRates
+    ? {
+        ...quote,
+        payment: null,
+        lines: quote.lines.filter(l => l.hubspotProductId !== PROCESSING_DISCLOSURE_PRODUCT.hubspotProductId),
+      }
+    : quote;
+  const bytes = await renderQuoteSummaryPdf({ quote: shown, businessName, acceptedAt: null });
   return { ok: true, fileName: quoteSummaryFileName(businessName), pdfBase64: Buffer.from(bytes).toString("base64") };
 }
 

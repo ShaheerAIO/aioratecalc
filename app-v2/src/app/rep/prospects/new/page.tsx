@@ -433,7 +433,8 @@ function NewProspectFlow() {
   // rate whatever their size — and no margin floor was checked at all.
   // Standard rates (2026-11-11) waive it: the flat card is the rate.
   if (rated && !standardOn && !(volume > 0 && ticket > 0)) {
-    blockPricing("Enter the monthly volume and average ticket — the card rate is priced off both, or use standard rates.");
+    // Not a pricing block: a PDF export without them just leaves the rates off (2026-12-30).
+    hardBlocks.push("Enter the monthly volume and average ticket — the card rate is priced off both, or use standard rates.");
   }
   blockPricing(...quoteBlockers);
   // The margin floor and the $10/mo revenue floor are NOT hard blocks any
